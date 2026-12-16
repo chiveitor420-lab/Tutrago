@@ -14,8 +14,8 @@
  *    POST /api/public/order         crea pedido -> código para retirar/pagar en barra
  *    GET  /api/public/order?id=     estado del pedido
  */
-import { HttpError, ready, dbUrl } from './db';
-import { mockPay, mpCreate, mpStatus } from './mp';
+import { HttpError, ready, dbUrl } from './db.js';
+import { mockPay, mpCreate, mpStatus } from './mp.js';
 
 type Handler = (req: Request, url: URL) => Promise<unknown>;
 

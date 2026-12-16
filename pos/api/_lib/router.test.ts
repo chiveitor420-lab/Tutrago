@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { route } from './router';
-import { closeDb, sql } from './db';
+import { route } from './router.js';
+import { closeDb, sql } from './db.js';
 
 const KEY = 'test-key';
 const URL_DB = process.env.TEST_DATABASE_URL ?? 'postgres://postgres:tt@localhost:54329/tt';

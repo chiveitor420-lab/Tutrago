@@ -6,7 +6,7 @@
  * Variables: MP_ACCESS_TOKEN (de la cuenta de MP del organizador).
  *            MP_MOCK=1 sólo para pruebas locales (simula los pagos).
  */
-import { HttpError } from './db';
+import { HttpError } from './db.js';
 
 const API = 'https://api.mercadopago.com';
 const mock = new Map<string, { amount: number; paid: boolean }>();

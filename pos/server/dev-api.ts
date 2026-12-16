@@ -3,7 +3,7 @@
  * Variables: DATABASE_URL, POS_API_KEY, MP_ACCESS_TOKEN o MP_MOCK=1, API_PORT (8787)
  */
 import http from 'node:http';
-import { route } from '../api/_lib/router';
+import { route } from '../api/_lib/router.js';
 
 const port = Number(process.env.API_PORT ?? 8787);
 

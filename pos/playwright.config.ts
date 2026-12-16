@@ -1,5 +1,8 @@
 import { defineConfig } from '@playwright/test';
 
+// E2E_BASE_URL=https://... corre contra un deploy real (sin levantar servidores locales)
+const remote = process.env.E2E_BASE_URL;
+
 export default defineConfig({
   testDir: 'e2e',
   timeout: 60_000,
@@ -7,12 +10,13 @@ export default defineConfig({
   workers: 1,
   reporter: 'list',
   use: {
-    baseURL: 'http://localhost:4173',
+    baseURL: remote ?? 'http://localhost:4173',
     channel: 'chrome',
     viewport: { width: 1366, height: 768 },
     acceptDownloads: true,
   },
-  webServer: [
+  testIgnore: remote ? undefined : ['**/prod-smoke.spec.ts'],
+  webServer: remote ? undefined : [
     {
       // API local contra el Postgres de pruebas (docker: tutrago-pos-testdb en :54329), MP simulado
       command:
