@@ -140,10 +140,11 @@ export function Toasts() {
 }
 
 export function TopBar() {
-  const { settings, user, shift, view, setView, logout, printerState, online, nextTicket } = useApp();
+  const { settings, user, shift, view, setView, logout, printerState, online, nextTicket, cloud, syncCloud } = useApp();
   const tabs: { id: View; label: string; admin?: boolean }[] = [
     { id: 'pos', label: 'Vender' },
     { id: 'caja', label: 'Caja' },
+    { id: 'stock', label: 'Stock' },
     { id: 'carta', label: 'Carta' },
     { id: 'ajustes', label: 'Ajustes' },
   ];
@@ -162,7 +163,8 @@ export function TopBar() {
       </nav>
       <div className="status">
         <span className="pill" title="Próximo ticket">
-          Próx. #{nextTicket.toString().padStart(4, '0')}
+          Próx. #{settings.deviceCode ? `${settings.deviceCode}-` : ''}
+          {nextTicket.toString().padStart(4, '0')}
         </span>
         <span className={`pill ${shift ? 'ok' : 'warn'}`}>{shift ? `Caja #${shift.number} abierta` : 'Caja cerrada'}</span>
         <button
@@ -173,6 +175,16 @@ export function TopBar() {
         >
           🖨 {printerState.busy ? 'Imprimiendo…' : printerState.connected && !printerState.error ? 'OK' : 'Revisar'}
         </button>
+        {settings.cloudEnabled && (
+          <button
+            className={`pill btnpill ${cloud.state === 'error' ? 'warn' : cloud.pending ? '' : 'ok'}`}
+            onClick={() => syncCloud()}
+            title={(cloud.error ? cloud.error + ' · ' : '') + 'Tocá para sincronizar ahora'}
+            data-testid="cloud-pill"
+          >
+            ☁ {cloud.state === 'error' ? `sin nube · ${cloud.pending} pend.` : cloud.pending ? `${cloud.pending} pend.` : 'OK'}
+          </button>
+        )}
         <span className={`pill ${online ? '' : 'warn'}`} title="La app funciona sin Internet">
           {online ? 'Online' : 'Sin red · OK'}
         </span>

@@ -4,6 +4,7 @@ import { Caja } from './screens/Caja';
 import { Carta } from './screens/Carta';
 import { Login } from './screens/Login';
 import { Pos } from './screens/Pos';
+import { Stock } from './screens/Stock';
 import { useApp } from './state';
 
 export function App() {
@@ -19,6 +20,7 @@ export function App() {
           <main className="main">
             {view === 'pos' && <Pos />}
             {view === 'caja' && <Caja />}
+            {view === 'stock' && <Stock />}
             {view === 'carta' && <Carta />}
             {view === 'ajustes' && <Ajustes />}
           </main>

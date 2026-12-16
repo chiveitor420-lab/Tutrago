@@ -1,6 +1,6 @@
-import { dateTime, ticketStr } from './format';
+import { dateTime } from './format';
 import type { ShiftSummary } from './report';
-import { PAY_METHODS, type Movement, type Sale, type Shift } from './types';
+import { PAY_METHODS, ticketLabel, type Movement, type Sale, type Shift } from './types';
 
 const csvCell = (v: unknown) => {
   const s = v === undefined || v === null ? '' : String(v);
@@ -18,7 +18,7 @@ export function salesCsv(sales: Sale[]): string {
   for (const s of sales)
     for (const it of s.items)
       rows.push([
-        ticketStr(s.ticketNo),
+        ticketLabel(s),
         dateTime(s.createdAt),
         s.operator,
         method(s.method),
@@ -55,6 +55,8 @@ export function summaryCsv(shift: Shift, sum: ShiftSummary, movements: Movement[
     rows.push(['contado', 'Mercado Pago QR', '', shift.counted.mp]);
     rows.push(['contado', 'Posnet/Tarjeta', '', shift.counted.tarjeta]);
   }
+  for (const h of sum.byHour) rows.push(['por_hora', h.label, h.count, h.amount]);
+  rows.push(['ventas', 'Ticket promedio', '', sum.avgTicket]);
   for (const p of sum.byProduct) rows.push(['producto', p.variantLabel ? `${p.name} (${p.variantLabel})` : p.name, p.qty, p.amount]);
   for (const i of sum.byItem) rows.push(['stock_unidades', i.item, i.qty, '']);
   return csv(rows);

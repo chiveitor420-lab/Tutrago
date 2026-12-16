@@ -1,4 +1,8 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
+import { api, pullCatalog, pushCatalog } from '../lib/cloud';
+import { markAllDirty, setCatalogVersion } from '../lib/store';
+import { dateTime } from '../lib/format';
 import { download, stamp } from '../lib/export';
 import { printer, transportSupported, TRANSPORT_LABELS } from '../lib/printer';
 import { receiptToText, testReceipt } from '../lib/receipt';
@@ -17,6 +21,8 @@ export function Ajustes() {
       <PrinterSettings />
       {isAdmin && (
         <>
+          <CajaSettings />
+          <CloudSettings />
           <EventSettings />
           <UsersSettings />
           <DataSettings />
@@ -303,6 +309,239 @@ function DataSettings() {
           Borrar todo (reset de fábrica)
         </button>
       </div>
+    </div>
+  );
+}
+
+function CajaSettings() {
+  const { settings, updateSettings } = useApp();
+  const num = (k: keyof typeof settings, v: string, min: number, max: number) => {
+    const n = parseInt(v, 10);
+    if (Number.isFinite(n)) updateSettings({ [k]: Math.min(max, Math.max(min, n)) } as any);
+  };
+  return (
+    <div className="card">
+      <h2>Caja</h2>
+      <label className="check">
+        <input type="checkbox" checked={settings.cashChange} onChange={(e) => updateSettings({ cashChange: e.target.checked })} data-testid="cashchange-toggle" />
+        Calculadora de vuelto al cobrar en efectivo (Enter = exacto)
+      </label>
+      <div className="form-grid">
+        <label className="field">
+          <span>Copias de cada comanda</span>
+          <select value={settings.copies} onChange={(e) => updateSettings({ copies: Number(e.target.value) })} data-testid="copies">
+            <option value={1}>1 (solo comanda)</option>
+            <option value={2}>2 (cliente + barra)</option>
+            <option value={3}>3 (cliente + barra + control)</option>
+          </select>
+        </label>
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={settings.autoBackup} onChange={(e) => updateSettings({ autoBackup: e.target.checked })} />
+        Backup automático (descarga un JSON en la carpeta Descargas)
+      </label>
+      <div className="form-grid">
+        <label className="field">
+          <span>Cada cuántos minutos</span>
+          <input type="number" value={settings.autoBackupMinutes} onChange={(e) => num('autoBackupMinutes', e.target.value, 5, 600)} />
+        </label>
+        <label className="field">
+          <span>o cada cuántas ventas</span>
+          <input type="number" value={settings.autoBackupSales} onChange={(e) => num('autoBackupSales', e.target.value, 5, 1000)} />
+        </label>
+      </div>
+      <p className="muted small">La primera vez Chrome puede preguntar "¿Permitir descargas múltiples?": respondé Permitir.</p>
+    </div>
+  );
+}
+
+function CloudSettings() {
+  const { settings, updateSettings, cloud, syncCloud, reload, toast } = useApp();
+  const [testing, setTesting] = useState(false);
+  const [poster, setPoster] = useState<string>();
+  const [form, setForm] = useState({ apiBase: settings.apiBase, apiKey: settings.apiKey, deviceCode: settings.deviceCode, deviceName: settings.deviceName });
+  const origin = (settings.apiBase || (typeof location !== 'undefined' ? location.origin : '')).replace(/\/$/, '');
+  const orderUrl = `${origin}/pedir`;
+  const panelUrl = `${origin}/panel`;
+
+  useEffect(() => {
+    QRCode.toDataURL(orderUrl, { margin: 1, width: 480 }).then(setPoster);
+  }, [orderUrl]);
+
+  const save = async () => {
+    const code = form.deviceCode.trim().toUpperCase().slice(0, 2);
+    await updateSettings({ apiBase: form.apiBase.trim(), apiKey: form.apiKey.trim(), deviceCode: code, deviceName: form.deviceName.trim() || 'Caja' });
+    toast({ kind: 'ok', text: 'Guardado' });
+  };
+
+  const test = async () => {
+    setTesting(true);
+    try {
+      const s = { ...settings, apiBase: form.apiBase.trim(), apiKey: form.apiKey.trim() };
+      const h = await api(s, 'health');
+      await api(s, 'catalog'); // valida la clave
+      toast({ kind: 'ok', text: `Nube OK · base de datos ${h.db ? 'OK' : 'FALTA'} · Mercado Pago ${h.mp ? 'OK' : 'sin configurar'}` });
+    } catch (e: any) {
+      toast({ kind: 'error', text: e.message });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  return (
+    <div className="card">
+      <h2>Nube, multi-caja y pagos (opcional)</h2>
+      <p className="muted">
+        La caja vende igual sin Internet. Con la nube activada: respaldo de ventas en el servidor, varias cajas a la vez, panel en vivo, carta compartida,
+        cobro con QR de Mercado Pago y pedidos desde el celular.
+      </p>
+      <div className="form-grid">
+        <label className="field">
+          <span>Servidor (vacío = este mismo sitio)</span>
+          <input value={form.apiBase} onChange={(e) => setForm({ ...form, apiBase: e.target.value })} placeholder="https://tutrago-pos.vercel.app" data-testid="cloud-base" />
+        </label>
+        <label className="field">
+          <span>Clave de caja</span>
+          <input type="password" value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} data-testid="cloud-key" />
+        </label>
+        <label className="field">
+          <span>Letra de esta caja (si hay varias)</span>
+          <input value={form.deviceCode} onChange={(e) => setForm({ ...form, deviceCode: e.target.value })} placeholder="A" maxLength={2} data-testid="cloud-code" />
+        </label>
+        <label className="field">
+          <span>Nombre de esta caja</span>
+          <input value={form.deviceName} onChange={(e) => setForm({ ...form, deviceName: e.target.value })} />
+        </label>
+      </div>
+      <div className="actions">
+        <button className="btn primary big" onClick={save} data-testid="cloud-save">
+          Guardar
+        </button>
+        <button className="btn big" onClick={test} disabled={testing} data-testid="cloud-test">
+          Probar conexión
+        </button>
+      </div>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={settings.cloudEnabled}
+          disabled={!settings.apiKey}
+          onChange={(e) => updateSettings({ cloudEnabled: e.target.checked })}
+          data-testid="cloud-toggle"
+        />
+        Sincronizar con la nube
+      </label>
+      {settings.cloudEnabled && (
+        <>
+          <div className="printer-status">
+            <span className={`dot ${cloud.state === 'ok' ? 'ok' : cloud.state === 'syncing' ? 'ok' : 'bad'}`} />
+            <b data-testid="cloud-status">
+              {cloud.state === 'ok' ? 'Sincronizado' : cloud.state === 'syncing' ? 'Sincronizando…' : cloud.state === 'error' ? 'Sin conexión' : 'Apagado'}
+            </b>
+            <span className="muted">
+              {cloud.pending ? ` · ${cloud.pending} pendientes de subir` : ''}
+              {cloud.lastSync ? ` · último ${dateTime(cloud.lastSync)}` : ''}
+              {cloud.error ? ` · ${cloud.error}` : ''}
+            </span>
+          </div>
+          <div className="actions">
+            <button className="btn" onClick={syncCloud} data-testid="cloud-sync">
+              Sincronizar ahora
+            </button>
+            <button
+              className="btn"
+              onClick={async () => {
+                try {
+                  await pushCatalog(settings);
+                  toast({ kind: 'ok', text: 'Carta publicada: las otras cajas y el menú QR la reciben en segundos' });
+                } catch (e: any) {
+                  toast({ kind: 'error', text: e.message });
+                }
+              }}
+              data-testid="cloud-push-catalog"
+            >
+              Publicar carta de esta caja
+            </button>
+            <button
+              className="btn"
+              onClick={async () => {
+                try {
+                  await setCatalogVersion(0);
+                  const r = await pullCatalog(settings);
+                  await reload();
+                  toast({ kind: r.updated ? 'ok' : 'info', text: r.updated ? 'Carta bajada de la nube' : 'La nube todavía no tiene carta publicada' });
+                } catch (e: any) {
+                  toast({ kind: 'error', text: e.message });
+                }
+              }}
+            >
+              Bajar carta de la nube
+            </button>
+            <button
+              className="btn danger"
+              onClick={async () => {
+                if (prompt('Esto borra de la NUBE todas las ventas, cajas y pedidos (la carta queda). Útil después del ensayo. Escribí BORRAR') !== 'BORRAR') return;
+                try {
+                  await api(settings, 'admin/reset', { method: 'POST', json: { confirm: 'BORRAR' } });
+                  toast({ kind: 'ok', text: 'Datos de la nube borrados' });
+                } catch (e: any) {
+                  toast({ kind: 'error', text: e.message });
+                }
+              }}
+            >
+              Borrar datos de la nube
+            </button>
+            <button
+              className="btn"
+              onClick={async () => {
+                await markAllDirty();
+                await syncCloud();
+                toast({ kind: 'ok', text: 'Se re-subió todo el historial' });
+              }}
+            >
+              Re-subir todo
+            </button>
+          </div>
+          <label className="check">
+            <input type="checkbox" checked={settings.mpEnabled} onChange={(e) => updateSettings({ mpEnabled: e.target.checked })} data-testid="mp-toggle" />
+            Cobrar "MP QR" con QR de Mercado Pago por el monto exacto (se confirma solo al acreditarse)
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={settings.qrOrdersEnabled} onChange={(e) => updateSettings({ qrOrdersEnabled: e.target.checked })} data-testid="qrorders-toggle" />
+            Recibir pedidos desde el celular (QR en las mesas / barra)
+          </label>
+          <div className="two-col">
+            <div className="poster">
+              <h3>QR para que el público pida</h3>
+              {poster && <img src={poster} alt="QR menú" className="poster-qr" />}
+              <p className="small">
+                <code>{orderUrl}</code>
+              </p>
+              <button
+                className="btn"
+                onClick={() => {
+                  const w = window.open('', '_blank');
+                  if (!w || !poster) return;
+                  w.document.write(`<html><body style="font-family:sans-serif;text-align:center;padding:40px"><h1 style="font-size:48px;margin:0">${settings.eventName}</h1><h2 style="font-size:36px">Pedí tu trago desde el celu</h2><img src="${poster}" style="width:70%"/><p style="font-size:28px">Escaneá, armá tu pedido y pagá/retirá en barra con tu código</p></body></html>`);
+                  w.document.close();
+                  setTimeout(() => w.print(), 300);
+                }}
+              >
+                Imprimir cartel A4
+              </button>
+            </div>
+            <div className="poster">
+              <h3>Panel en vivo (para el organizador)</h3>
+              <p>Abrilo desde cualquier celular. Pide la clave de caja.</p>
+              <p className="small">
+                <a href={panelUrl} target="_blank" rel="noreferrer">
+                  {panelUrl}
+                </a>
+              </p>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

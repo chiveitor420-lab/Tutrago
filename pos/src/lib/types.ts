@@ -59,6 +59,15 @@ export interface SaleItem {
 export interface Sale {
   id: string;
   ticketNo: number;
+  /** Código de caja (A, B…) cuando hay varias cajas. */
+  device?: string;
+  /** Pago de Mercado Pago verificado por la integración (id de pago). */
+  mpPaymentId?: string;
+  /** Pedido QR del cliente que originó la venta. */
+  qrOrderId?: string;
+  /** Vuelto entregado (efectivo). */
+  cashGiven?: number;
+  dirty?: 1;
   shiftId: string;
   createdAt: string;
   userId: string;
@@ -78,6 +87,7 @@ export interface Movement {
   reason: string;
   at: string;
   by: string;
+  dirty?: 1;
 }
 
 export interface Counted {
@@ -98,6 +108,15 @@ export interface Shift {
   closedBy?: string;
   counted?: Counted;
   notes?: string;
+  device?: string;
+  dirty?: 1;
+}
+
+/** Stock físico por unidad (ej. "Cerveza Schneider"). */
+export interface StockEntry {
+  count: number; // unidades contadas en setAt
+  setAt: string;
+  alert: number; // avisar cuando queden <= alert
 }
 
 export type Transport = 'system' | 'usb' | 'serial' | 'ble' | 'bridge';
@@ -118,6 +137,20 @@ export interface Settings {
   blindCount: boolean;
   voidNeedsAdminPin: boolean;
   sound: boolean;
+  // --- caja ---
+  cashChange: boolean;
+  copies: number;
+  autoBackup: boolean;
+  autoBackupMinutes: number;
+  autoBackupSales: number;
+  // --- nube (opcional) ---
+  cloudEnabled: boolean;
+  apiBase: string;
+  apiKey: string;
+  deviceCode: string;
+  deviceName: string;
+  mpEnabled: boolean;
+  qrOrdersEnabled: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -136,4 +169,21 @@ export const DEFAULT_SETTINGS: Settings = {
   blindCount: true,
   voidNeedsAdminPin: false,
   sound: true,
+  cashChange: true,
+  copies: 1,
+  autoBackup: true,
+  autoBackupMinutes: 60,
+  autoBackupSales: 50,
+  cloudEnabled: false,
+  apiBase: '',
+  apiKey: '',
+  deviceCode: '',
+  deviceName: 'Caja principal',
+  mpEnabled: false,
+  qrOrdersEnabled: false,
 };
+
+export function ticketLabel(s: { ticketNo: number; device?: string }): string {
+  const n = s.ticketNo.toString().padStart(4, '0');
+  return s.device ? `${s.device}-${n}` : n;
+}

@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Modal, MoneyInput, PinPad, Stat } from '../components/ui';
 import { download, salesCsv, stamp, summaryCsv } from '../lib/export';
-import { money, signedMoney, ticketStr, time, dateTime } from '../lib/format';
+import { money, signedMoney, time, dateTime } from '../lib/format';
 import { receiptToText, zReceipt } from '../lib/receipt';
 import { diff, summarize } from '../lib/report';
 import { addMovement, closeShift, loadShiftData, loadShifts, voidSale } from '../lib/store';
-import { PAY_METHODS, type Counted, type Movement, type Sale, type Shift } from '../lib/types';
+import { PAY_METHODS, ticketLabel, type Counted, type Movement, type Sale, type Shift } from '../lib/types';
 import { useApp } from '../state';
 import { printHtml } from '../lib/printer';
+import { HourBars } from '../components/HourBars';
 
 const methodLabel = (m: string) => PAY_METHODS.find((p) => p.id === m)?.label ?? m;
 
@@ -65,12 +66,17 @@ export function ShiftReport({ shift, sales, movements }: { shift: Shift; sales: 
   return (
     <div className="report" data-testid="shift-report">
       <div className="stats">
-        <Stat label="Total vendido" value={money(sum.totalSales)} sub={`${sum.salesCount} ventas`} tone="accent" />
+        <Stat label="Total vendido" value={money(sum.totalSales)} sub={`${sum.salesCount} ventas · promedio ${money(sum.avgTicket)}`} tone="accent" />
         <Stat label="Efectivo" value={money(sum.byMethod.efectivo.amount)} sub={`${sum.byMethod.efectivo.count} ventas`} tone="pay-efectivo" />
         <Stat label="Mercado Pago QR" value={money(sum.byMethod.mp.amount)} sub={`${sum.byMethod.mp.count} ventas`} tone="pay-mp" />
         <Stat label="Posnet / Tarjeta" value={money(sum.byMethod.tarjeta.amount)} sub={`${sum.byMethod.tarjeta.count} ventas`} tone="pay-tarjeta" />
         <Stat label="Efectivo esperado" value={money(sum.expected.efectivo)} sub={`fondo ${money(shift.openingCash)} + ing ${money(sum.ingresos)} − egr ${money(sum.egresos)}`} />
         <Stat label="Anuladas" value={String(sum.voidedCount)} sub={money(sum.voidedAmount)} tone={sum.voidedCount ? 'warn' : ''} />
+      </div>
+
+      <div className="card">
+        <h3>Ventas por hora</h3>
+        <HourBars data={sum.byHour} />
       </div>
 
       {shift.counted && d && (
@@ -211,7 +217,7 @@ function SalesPanel() {
     try {
       await voidSale(voiding!.id, reason, by);
       feedback(true);
-      toast({ kind: 'ok', text: `Venta #${ticketStr(voiding!.ticketNo)} anulada` });
+      toast({ kind: 'ok', text: `Venta #${ticketLabel(voiding!)} anulada` });
       setVoiding(null);
       setReason('');
       setNeedPin(false);
@@ -229,7 +235,7 @@ function SalesPanel() {
         {list.map((s) => (
           <div key={s.id} className={`sale-row ${s.voided ? 'voided' : ''}`} data-testid={`sale-${s.ticketNo}`}>
             <div>
-              <b>#{ticketStr(s.ticketNo)}</b> <small className="muted">{time(s.createdAt)}</small>
+              <b>#{ticketLabel(s)}</b> <small className="muted">{time(s.createdAt)}</small>
               <div className="small">{s.items.map((i) => `${i.qty}x ${i.name}${i.variantLabel ? ` (${i.variantLabel})` : ''}`).join(', ')}</div>
               {s.voided && <div className="small bad">ANULADA: {s.voided.reason} · {s.voided.by}</div>}
             </div>
@@ -253,7 +259,7 @@ function SalesPanel() {
         {!sales.length && <p className="muted">Todavía no hay ventas.</p>}
       </div>
       {voiding && (
-        <Modal title={`Anular venta #${ticketStr(voiding.ticketNo)} · ${money(voiding.total)}`} onClose={() => (setVoiding(null), setNeedPin(false))}>
+        <Modal title={`Anular venta #${ticketLabel(voiding)} · ${money(voiding.total)}`} onClose={() => (setVoiding(null), setNeedPin(false))}>
           {!needPin ? (
             <>
               <p>{voiding.items.map((i) => `${i.qty}x ${i.name}`).join(', ')}</p>

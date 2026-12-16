@@ -3,9 +3,18 @@ import { beepError, beepOk, vibrate } from './lib/feedback';
 import { printer, type PrinterState } from './lib/printer';
 import { saleReceipt, type Receipt } from './lib/receipt';
 import * as store from './lib/store';
-import type { Movement, Product, Sale, Settings, Shift, User } from './lib/types';
+import { pushCatalog, syncNow } from './lib/cloud';
+import { download, stamp } from './lib/export';
+import type { Movement, Product, Sale, Settings, Shift, StockEntry, User } from './lib/types';
 
-export type View = 'pos' | 'caja' | 'carta' | 'ajustes';
+export type View = 'pos' | 'caja' | 'stock' | 'carta' | 'ajustes';
+
+export interface CloudStatus {
+  state: 'off' | 'ok' | 'syncing' | 'error';
+  lastSync?: string;
+  pending: number;
+  error?: string;
+}
 
 export interface Toast {
   id: number;
@@ -29,6 +38,12 @@ interface Ctx {
   printerState: PrinterState;
   toasts: Toast[];
   online: boolean;
+  cloud: CloudStatus;
+  stock: Record<string, StockEntry>;
+  remaining: Record<string, number>;
+  syncCloud: () => Promise<void>;
+  publishCatalog: () => Promise<void>;
+  afterSale: () => void;
   setView: (v: View) => void;
   login: (u: User) => void;
   logout: () => void;
@@ -60,17 +75,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [printerState, setPrinterState] = useState<PrinterState>(printer.getState());
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
+  const [cloud, setCloud] = useState<CloudStatus>({ state: 'off', pending: 0 });
+  const [stock, setStock] = useState<Record<string, StockEntry>>({});
+  const [allSales, setAllSales] = useState<Sale[]>([]);
   const settingsRef = useRef<Settings | null>(null);
   settingsRef.current = settings;
 
   const reload = useCallback(async () => {
-    const [s, us, ps, sh, nt] = await Promise.all([
+    const [s, us, ps, sh, nt, st, all] = await Promise.all([
       store.loadSettings(),
       store.loadUsers(),
       store.loadProducts(),
       store.getOpenShift(),
       store.nextTicketNo(),
+      store.loadStock(),
+      store.loadAllSales(),
     ]);
+    setStock(st);
+    setAllSales(all);
     setSettings(s);
     setUsers(us);
     setProducts(ps);
@@ -159,9 +181,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const printSale = useCallback(
     async (sale: Sale, opts: { reprint?: boolean } = {}) => {
       const s = settingsRef.current!;
-      const r = saleReceipt(sale, s, opts);
+      const copies = opts.reprint ? 1 : Math.max(1, Math.min(3, s.copies || 1));
+      const r = saleReceipt(sale, s, { ...opts, copy: copies > 1 ? 'CLIENTE' : undefined });
       try {
         await printer.print(s, r);
+        for (let c = 2; c <= copies; c++) await printer.print(s, saleReceipt(sale, s, { ...opts, copy: c === 2 ? 'BARRA' : 'CONTROL' }));
         await store.markPrinted(sale.id, true);
         setSales((cur) => cur.map((x) => (x.id === sale.id ? { ...x, printed: true } : x)));
         return true;
@@ -189,8 +213,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const updateSettings = useCallback(async (p: Partial<Settings>) => {
     const next = { ...settingsRef.current!, ...p };
+    settingsRef.current = next;
+    setSettings(next); // la UI responde al toque; se persiste enseguida
     await store.saveSettings(next);
-    setSettings(next);
   }, []);
 
   const login = useCallback((u: User) => {
@@ -202,6 +227,92 @@ export function AppProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem(SESSION_KEY);
     setUser(null);
   }, []);
+
+  // ---------------- nube ----------------
+  const syncing = useRef(false);
+  const syncCloud = useCallback(async () => {
+    const s = settingsRef.current;
+    if (!s?.cloudEnabled || !s.apiKey) {
+      setCloud({ state: 'off', pending: 0 });
+      return;
+    }
+    if (syncing.current) return;
+    syncing.current = true;
+    setCloud((c) => ({ ...c, state: 'syncing' }));
+    try {
+      const r = await syncNow(s);
+      if (r.catalogUpdated) {
+        if (r.event) {
+          const next = { ...settingsRef.current!, ...r.event };
+          await store.saveSettings(next);
+          setSettings(next);
+        }
+        setProducts(await store.loadProducts());
+      }
+      setCloud({ state: 'ok', pending: r.pending, lastSync: new Date().toISOString() });
+    } catch (e: any) {
+      const d = await store.collectDirty().catch(() => null);
+      setCloud((c) => ({ ...c, state: 'error', error: e?.message ?? String(e), pending: d ? d.sales.length + d.movements.length + d.shifts.length : c.pending }));
+    } finally {
+      syncing.current = false;
+    }
+  }, []);
+
+  const publishCatalog = useCallback(async () => {
+    const s = settingsRef.current;
+    if (!s?.cloudEnabled || !s.apiKey) return;
+    try {
+      await pushCatalog(s);
+    } catch (e: any) {
+      toast({ kind: 'info', text: `Cambio de carta guardado en esta caja; se publica en la nube cuando vuelva la conexión (${e.message})` });
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    if (!ready || !settings?.cloudEnabled) {
+      setCloud({ state: 'off', pending: 0 });
+      return;
+    }
+    syncCloud();
+    const t = setInterval(syncCloud, 15_000);
+    const on = () => syncCloud();
+    window.addEventListener('online', on);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('online', on);
+    };
+  }, [ready, settings?.cloudEnabled, settings?.apiKey, settings?.apiBase, syncCloud]);
+
+  // ---------------- backup automático ----------------
+  const autoBackup = useCallback(async (force = false) => {
+    const s = settingsRef.current;
+    if (!s?.autoBackup) return;
+    const last = (await store.loadAutoBackupState()) ?? { at: new Date().toISOString(), salesAt: 0 };
+    const count = (await store.loadAllSales()).length;
+    const newSales = count - last.salesAt;
+    const minutes = (Date.now() - new Date(last.at).getTime()) / 60_000;
+    if (newSales <= 0 && !force) return;
+    if (force || newSales >= s.autoBackupSales || minutes >= s.autoBackupMinutes) {
+      download(`tutrago-autobackup-${stamp()}.json`, JSON.stringify(await store.exportAll()), 'application/json');
+      await store.saveAutoBackupState({ at: new Date().toISOString(), salesAt: count });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    store.loadAutoBackupState().then((st) => {
+      if (!st) store.saveAutoBackupState({ at: new Date().toISOString(), salesAt: 0 });
+    });
+    const t = setInterval(() => autoBackup(), 60_000);
+    return () => clearInterval(t);
+  }, [ready, autoBackup]);
+
+  const afterSale = useCallback(() => {
+    autoBackup();
+    if (settingsRef.current?.cloudEnabled) setTimeout(syncCloud, 300);
+  }, [autoBackup, syncCloud]);
+
+  const remaining = useMemo(() => store.stockRemaining(stock, allSales), [stock, allSales]);
 
   const value = useMemo<Ctx>(
     () => ({
@@ -218,6 +329,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       printerState,
       toasts,
       online,
+      cloud,
+      stock,
+      remaining,
+      syncCloud,
+      publishCatalog,
+      afterSale,
       setView,
       login,
       logout,
@@ -229,7 +346,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       printSale,
       feedback,
     }),
-    [ready, settings, users, products, user, shift, sales, movements, nextTicket, view, printerState, toasts, online, login, logout, reload, updateSettings, toast, dismiss, printReceipt, printSale, feedback]
+    [ready, settings, users, products, user, shift, sales, movements, nextTicket, view, printerState, toasts, online, cloud, stock, remaining, syncCloud, publishCatalog, afterSale, login, logout, reload, updateSettings, toast, dismiss, printReceipt, printSale, feedback]
   );
 
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;

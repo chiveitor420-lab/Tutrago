@@ -126,6 +126,7 @@ test('impresora se apaga en plena venta: la venta queda, aviso rojo, reintentar'
   await page.evaluate(() => ((window as any).__fail = true));
   await page.getByTestId('tile-fernet').click();
   await page.getByTestId('pay-efectivo').click();
+  await page.getByTestId('cash-exact').click();
   await expect(page.getByTestId('toast-error')).toContainText('#1 NO se imprimió');
   await expect(page.getByTestId('printer-pill')).toContainText('Revisar');
   await expect(page.getByText('Próx. #0002')).toBeVisible(); // la venta se guardó igual
@@ -167,6 +168,7 @@ test('admin: promo nueva con opciones, PIN para anular, arqueo visible, historia
   await expect(page.getByTestId('flash')).toContainText('#0001');
   await page.getByTestId('tile-agua').click();
   await page.getByTestId('pay-efectivo').click();
+  await page.getByTestId('cash-exact').click();
   await expect(page.getByTestId('flash')).toContainText('#0002');
 
   // logout -> cajero anula con PIN admin

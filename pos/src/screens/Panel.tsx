@@ -1,0 +1,224 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Stat } from '../components/ui';
+import { HourBars } from '../components/HourBars';
+import { api } from '../lib/cloud';
+import { dateTime, money, time } from '../lib/format';
+import { summarize } from '../lib/report';
+import { PAY_METHODS, ticketLabel, type Movement, type Sale, type Shift } from '../lib/types';
+
+const LS = 'tt-panel';
+
+/**
+ * Panel en vivo para el organizador (/panel): suma todas las cajas sincronizadas.
+ * Sólo lectura. Pide la clave de caja.
+ */
+export function Panel() {
+  const saved = JSON.parse(localStorage.getItem(LS) ?? '{}');
+  const [cfg, setCfg] = useState<{ apiBase: string; apiKey: string }>({ apiBase: saved.apiBase ?? '', apiKey: saved.apiKey ?? '' });
+  const [authed, setAuthed] = useState(!!saved.apiKey);
+  const [data, setData] = useState<{ sales: Map<string, Sale>; movements: Map<string, Movement>; shifts: Map<string, Shift>; devices: any[] }>({
+    sales: new Map(),
+    movements: new Map(),
+    shifts: new Map(),
+    devices: [],
+  });
+  const [err, setErr] = useState<string>();
+  const [updated, setUpdated] = useState<string>();
+  const since = useRef<string | undefined>(undefined);
+  const [onlyOpen, setOnlyOpen] = useState(false);
+
+  useEffect(() => {
+    if (!authed) return;
+    let stop = false;
+    const tick = async () => {
+      try {
+        // pide de a páginas hasta ponerse al día
+        for (let page = 0; page < 50; page++) {
+          const r = await api<{ now: string; more?: boolean; sales: Sale[]; movements: Movement[]; shifts: Shift[]; devices: any[] }>(
+            cfg,
+            `data${since.current ? `?since=${encodeURIComponent(since.current)}` : ''}`
+          );
+          if (stop) return;
+          since.current = r.now;
+          setData((d) => {
+            const sales = new Map(d.sales);
+            const movements = new Map(d.movements);
+            const shifts = new Map(d.shifts);
+            r.sales.forEach((s) => sales.set(s.id, s));
+            r.movements.forEach((m) => movements.set(m.id, m));
+            r.shifts.forEach((s) => shifts.set(s.id, s));
+            return { sales, movements, shifts, devices: r.devices };
+          });
+          if (!r.more) break;
+        }
+        setErr(undefined);
+        setUpdated(new Date().toISOString());
+      } catch (e: any) {
+        if (e.status === 401) {
+          setAuthed(false);
+          localStorage.removeItem(LS);
+        }
+        setErr(e.message);
+      }
+    };
+    tick();
+    const t = setInterval(tick, 10_000);
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  }, [authed, cfg]);
+
+  const view = useMemo(() => {
+    const shifts = [...data.shifts.values()];
+    const openIds = new Set(shifts.filter((s) => s.status === 'open').map((s) => s.id));
+    const sales = [...data.sales.values()].filter((s) => !onlyOpen || openIds.has(s.shiftId)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const movements = [...data.movements.values()].filter((m) => !onlyOpen || openIds.has(m.shiftId));
+    const relevant = shifts.filter((s) => !onlyOpen || s.status === 'open');
+    const fake: Shift = { id: 'all', number: 0, openedAt: '', openedBy: '', operator: '', status: 'open', openingCash: relevant.reduce((a, s) => a + s.openingCash, 0) };
+    return { sum: summarize(fake, sales, movements), sales, shifts };
+  }, [data, onlyOpen]);
+
+  if (!authed)
+    return (
+      <div className="center-screen">
+        <div className="card narrow">
+          <span className="logo big">TuTrago</span>
+          <h1>Panel en vivo</h1>
+          <label className="field">
+            <span>Clave de panel (o de caja)</span>
+            <input type="password" value={cfg.apiKey} onChange={(e) => setCfg({ ...cfg, apiKey: e.target.value })} data-testid="panel-key" autoFocus />
+          </label>
+          <details>
+            <summary className="muted">Servidor</summary>
+            <label className="field">
+              <span>Servidor (vacío = este sitio)</span>
+              <input value={cfg.apiBase} onChange={(e) => setCfg({ ...cfg, apiBase: e.target.value })} />
+            </label>
+          </details>
+          {err && <div className="banner warn">{err}</div>}
+          <button
+            className="btn primary huge"
+            data-testid="panel-enter"
+            onClick={async () => {
+              try {
+                await api(cfg, `data?since=${encodeURIComponent(new Date().toISOString())}`); // valida la clave (sirve la de panel)
+                localStorage.setItem(LS, JSON.stringify(cfg));
+                setErr(undefined);
+                setAuthed(true);
+              } catch (e: any) {
+                setErr(e.message);
+              }
+            }}
+          >
+            Entrar
+          </button>
+        </div>
+      </div>
+    );
+
+  const { sum, sales, shifts } = view;
+  const now = Date.now();
+  return (
+    <div className="page panel" data-testid="panel">
+      <div className="page-head">
+        <h1>
+          <span className="logo">TuTrago</span> Panel en vivo
+        </h1>
+        <div className="status">
+          <label className="check small">
+            <input type="checkbox" checked={onlyOpen} onChange={(e) => setOnlyOpen(e.target.checked)} /> Sólo cajas abiertas
+          </label>
+          <span className={`pill ${err ? 'warn' : 'ok'}`}>{err ? `Sin conexión · ${err}` : updated ? `Actualizado ${time(updated)}` : 'Cargando…'}</span>
+          <button className="pill btnpill" onClick={() => (localStorage.removeItem(LS), location.reload())}>
+            Salir
+          </button>
+        </div>
+      </div>
+      <div className="stats">
+        <Stat label="Total vendido" value={money(sum.totalSales)} sub={`${sum.salesCount} ventas · promedio ${money(sum.avgTicket)}`} tone="accent" />
+        {PAY_METHODS.map((m) => (
+          <Stat key={m.id} label={m.label} value={money(sum.byMethod[m.id].amount)} sub={`${sum.byMethod[m.id].count} ventas`} tone={`pay-${m.id}`} />
+        ))}
+        <Stat label="Efectivo esperado en cajas" value={money(sum.expected.efectivo)} sub={`ingresos ${money(sum.ingresos)} · egresos ${money(sum.egresos)}`} />
+        <Stat label="Anuladas" value={String(sum.voidedCount)} sub={money(sum.voidedAmount)} tone={sum.voidedCount ? 'warn' : ''} />
+      </div>
+      <div className="card">
+        <h3>Ventas por hora</h3>
+        <HourBars data={sum.byHour} />
+      </div>
+      <div className="two-col">
+        <div className="card">
+          <h3>Cajas</h3>
+          <table className="table">
+            <tbody>
+              {data.devices.map((d: any) => {
+                const ago = (now - new Date(d.last_seen).getTime()) / 60000;
+                const open = shifts.find((s) => s.status === 'open' && (s.device ?? '') === (d.code ?? ''));
+                const ds = sales.filter((s) => !s.voided && (s.device ?? '') === (d.code ?? ''));
+                return (
+                  <tr key={d.id}>
+                    <td>
+                      <b>{d.code ? `Caja ${d.code}` : 'Caja'}</b> <span className="muted">{d.name}</span>
+                    </td>
+                    <td>{open ? <span className="ok">abierta · {open.operator}</span> : <span className="muted">cerrada</span>}</td>
+                    <td className={ago > 2 ? 'warn' : 'ok'}>{ago < 1 ? 'en línea' : `hace ${Math.round(ago)} min`}</td>
+                    <td className="num">{money(ds.reduce((a, s) => a + s.total, 0))}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div className="card">
+          <h3>Unidades (stock)</h3>
+          <table className="table" data-testid="panel-units">
+            <tbody>
+              {sum.byItem.map((i) => (
+                <tr key={i.item}>
+                  <td className="num big">{i.qty}</td>
+                  <td>{i.item}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div className="two-col">
+        <div className="card">
+          <h3>Más vendidos</h3>
+          <table className="table">
+            <tbody>
+              {sum.byProduct.slice(0, 10).map((p) => (
+                <tr key={p.name + p.variantLabel}>
+                  <td className="num big">{p.qty}</td>
+                  <td>{p.name}</td>
+                  <td className="num">{money(p.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="card">
+          <h3>Últimas ventas</h3>
+          <table className="table">
+            <tbody>
+              {sales
+                .slice(-12)
+                .reverse()
+                .map((s) => (
+                  <tr key={s.id} className={s.voided ? 'muted' : ''}>
+                    <td>#{ticketLabel(s)}</td>
+                    <td>{time(s.createdAt)}</td>
+                    <td>{PAY_METHODS.find((m) => m.id === s.method)?.short}</td>
+                    <td className="num">{s.voided ? 'ANULADA' : money(s.total)}</td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+          {sales.length > 0 && <p className="muted small">Primera venta {dateTime(sales[0].createdAt)}</p>}
+        </div>
+      </div>
+    </div>
+  );
+}

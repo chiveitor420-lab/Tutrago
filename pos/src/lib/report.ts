@@ -22,6 +22,15 @@ export interface ShiftSummary {
   byProduct: ProductCount[];
   /** Unidades físicas por bebida: promos desglosadas en sus componentes (para cruzar con stock). */
   byItem: { item: string; qty: number }[];
+  /** Ventas por hora (hora local), en orden cronológico: la noche cruza las 00. */
+  byHour: { key: string; label: string; count: number; amount: number }[];
+  avgTicket: number;
+}
+
+function hourKey(iso: string): { key: string; label: string } {
+  const d = new Date(iso);
+  const p = (n: number) => n.toString().padStart(2, '0');
+  return { key: `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${p(d.getHours())}`, label: `${p(d.getHours())}h` };
 }
 
 export function summarize(shift: Shift, sales: Sale[], movements: Movement[]): ShiftSummary {
@@ -35,6 +44,7 @@ export function summarize(shift: Shift, sales: Sale[], movements: Movement[]): S
   let salesCount = 0;
   let voidedCount = 0;
   let voidedAmount = 0;
+  const hours = new Map<string, { key: string; label: string; count: number; amount: number }>();
   let first: number | undefined;
   let last: number | undefined;
 
@@ -47,6 +57,11 @@ export function summarize(shift: Shift, sales: Sale[], movements: Movement[]): S
       continue;
     }
     salesCount++;
+    const hk = hourKey(s.createdAt);
+    const h = hours.get(hk.key) ?? { ...hk, count: 0, amount: 0 };
+    h.count++;
+    h.amount += s.total;
+    hours.set(hk.key, h);
     byMethod[s.method].count++;
     byMethod[s.method].amount += s.total;
     for (const it of s.items) {
@@ -79,6 +94,8 @@ export function summarize(shift: Shift, sales: Sale[], movements: Movement[]): S
       tarjeta: byMethod.tarjeta.amount,
     },
     byProduct: [...prod.values()].sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name)),
+    byHour: [...hours.values()].sort((a, b) => a.key.localeCompare(b.key)),
+    avgTicket: salesCount ? Math.round(totalSales / salesCount) : 0,
     byItem: [...items.entries()].map(([item, qty]) => ({ item, qty })).sort((a, b) => b.qty - a.qty || a.item.localeCompare(b.item)),
   };
 }

@@ -10,6 +10,7 @@ import {
   type SaleItem,
   type Settings,
   type Shift,
+  type StockEntry,
   type User,
 } from './types';
 
@@ -63,7 +64,7 @@ export async function loadShifts(): Promise<Shift[]> {
   return shifts.sort((a, b) => b.number - a.number);
 }
 
-export async function openShift(openingCash: number, user: User, operator: string): Promise<Shift> {
+export async function openShift(openingCash: number, user: User, operator: string, device = ''): Promise<Shift> {
   return tx(['shifts', 'kv'], 'readwrite', async (t) => {
     const all = (await reqP(t.objectStore('shifts').getAll())) as Shift[];
     if (all.some((s) => s.status === 'open')) throw new Error('Ya hay una caja abierta');
@@ -78,6 +79,8 @@ export async function openShift(openingCash: number, user: User, operator: strin
       operator: operator.trim() || user.name,
       openingCash: Math.max(0, Math.round(openingCash)),
       status: 'open',
+      device: device || undefined,
+      dirty: 1,
     };
     kv.put({ key: 'nextShift', value: number + 1 });
     t.objectStore('shifts').put(shift);
@@ -97,6 +100,7 @@ export async function closeShift(shiftId: string, counted: Counted, user: User, 
       closedBy: user.name,
       counted,
       notes: notes.trim() || undefined,
+      dirty: 1,
     };
     t.objectStore('shifts').put(closed);
     return closed;
@@ -142,7 +146,8 @@ export async function createSale(
   items: SaleItem[],
   method: PayMethod,
   user: User,
-  operator: string
+  operator: string,
+  extra: Pick<Sale, 'device' | 'mpPaymentId' | 'qrOrderId' | 'cashGiven'> = {}
 ): Promise<Sale> {
   if (!items.length) throw new Error('El pedido está vacío');
   return tx(['sales', 'kv', 'shifts'], 'readwrite', async (t) => {
@@ -162,6 +167,8 @@ export async function createSale(
       total: items.reduce((a, i) => a + i.unitPrice * i.qty, 0),
       method,
       printed: false,
+      ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v !== undefined && v !== '')),
+      dirty: 1,
     };
     kv.put({ key: 'nextTicket', value: ticketNo + 1 });
     t.objectStore('sales').add(sale);
@@ -184,7 +191,7 @@ export async function voidSale(saleId: string, reason: string, by: string): Prom
     if (s.voided) throw new Error('La venta ya estaba anulada');
     const shift = (await reqP(t.objectStore('shifts').get(s.shiftId))) as Shift | undefined;
     if (!shift || shift.status !== 'open') throw new Error('Sólo se anulan ventas del turno abierto');
-    const v: Sale = { ...s, voided: { at: new Date().toISOString(), by, reason: reason.trim() } };
+    const v: Sale = { ...s, voided: { at: new Date().toISOString(), by, reason: reason.trim() }, dirty: 1 };
     t.objectStore('sales').put(v);
     return v;
   });
@@ -200,7 +207,7 @@ export async function addMovement(
   const amt = Math.round(amount);
   if (!(amt > 0)) throw new Error('Monto inválido');
   if (!reason.trim()) throw new Error('Indicá el motivo');
-  const m: Movement = { id: uid(), shiftId, type, amount: amt, reason: reason.trim(), at: new Date().toISOString(), by };
+  const m: Movement = { id: uid(), shiftId, type, amount: amt, reason: reason.trim(), at: new Date().toISOString(), by, dirty: 1 };
   await put('movements', m);
   return m;
 }
@@ -241,4 +248,134 @@ export async function wipeAll(): Promise<void> {
   await tx([...STORES] as StoreName[], 'readwrite', async (t) => {
     for (const s of STORES) t.objectStore(s).clear();
   });
+}
+
+// ------------------------------------------------------------------
+// Stock físico (por unidad: "Cerveza Schneider", "Speed (lata)"…)
+// ------------------------------------------------------------------
+
+export async function loadStock(): Promise<Record<string, StockEntry>> {
+  return (await kvGet<Record<string, StockEntry>>('stock')) ?? {};
+}
+
+export async function setStock(item: string, count: number, alert: number): Promise<void> {
+  const st = await loadStock();
+  st[item] = { count: Math.max(0, Math.round(count)), alert: Math.max(0, Math.round(alert)), setAt: new Date().toISOString() };
+  await kvSet('stock', st);
+}
+
+export async function removeStock(item: string): Promise<void> {
+  const st = await loadStock();
+  delete st[item];
+  await kvSet('stock', st);
+}
+
+export async function loadAllSales(): Promise<Sale[]> {
+  return getAll<Sale>('sales');
+}
+
+/** Unidades restantes = contadas - vendidas (no anuladas) desde que se contaron. */
+export function stockRemaining(stock: Record<string, StockEntry>, sales: Sale[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [item, e] of Object.entries(stock)) out[item] = e.count;
+  for (const s of sales) {
+    if (s.voided) continue;
+    for (const it of s.items)
+      for (const c of it.components) {
+        const e = stock[c.item];
+        if (e && s.createdAt >= e.setAt) out[c.item] -= c.qty * it.qty;
+      }
+  }
+  return out;
+}
+
+/** Todas las unidades físicas que aparecen en la carta. */
+export function stockItems(products: Product[]): string[] {
+  const set = new Set<string>();
+  for (const p of products) {
+    if (!p.variants.length) set.add(p.name);
+    for (const v of p.variants) for (const c of v.components) set.add(c.item);
+  }
+  return [...set].sort((a, b) => a.localeCompare(b));
+}
+
+/** Cuántos productos se pueden armar con el stock restante (Infinity si no se controla). */
+export function productAvailability(p: Product, remaining: Record<string, number>): number {
+  const variants = p.variants.length ? p.variants : [{ label: '', components: [{ item: p.name, qty: 1 }] }];
+  let best = 0;
+  let tracked = false;
+  for (const v of variants) {
+    let n = Infinity;
+    for (const c of v.components) {
+      if (remaining[c.item] === undefined) continue;
+      tracked = true;
+      n = Math.min(n, Math.floor(remaining[c.item] / c.qty));
+    }
+    best = Math.max(best, n);
+  }
+  return tracked ? best : Infinity;
+}
+
+// ------------------------------------------------------------------
+// Sincronización con la nube (outbox por flag "dirty")
+// ------------------------------------------------------------------
+
+export async function collectDirty(): Promise<{ sales: Sale[]; movements: Movement[]; shifts: Shift[] }> {
+  const [sales, movements, shifts] = await Promise.all([getAll<Sale>('sales'), getAll<Movement>('movements'), getAll<Shift>('shifts')]);
+  return { sales: sales.filter((x) => x.dirty), movements: movements.filter((x) => x.dirty), shifts: shifts.filter((x) => x.dirty) };
+}
+
+/** Limpia el flag sólo si el registro no cambió mientras se enviaba. */
+export async function clearDirty(sent: { sales: Sale[]; movements: Movement[]; shifts: Shift[] }): Promise<void> {
+  await tx(['sales', 'movements', 'shifts'], 'readwrite', async (t) => {
+    for (const [store, rows] of [['sales', sent.sales], ['movements', sent.movements], ['shifts', sent.shifts]] as const) {
+      const os = t.objectStore(store);
+      for (const row of rows as { id: string }[]) {
+        const cur = (await reqP(os.get(row.id))) as any;
+        if (cur && JSON.stringify(cur) === JSON.stringify(row)) {
+          delete cur.dirty;
+          os.put(cur);
+        }
+      }
+    }
+  });
+}
+
+export async function markAllDirty(): Promise<void> {
+  await tx(['sales', 'movements', 'shifts'], 'readwrite', async (t) => {
+    for (const store of ['sales', 'movements', 'shifts'] as const) {
+      const os = t.objectStore(store);
+      const rows = (await reqP(os.getAll())) as any[];
+      for (const r of rows) os.put({ ...r, dirty: 1 });
+    }
+  });
+}
+
+/** Reemplaza la carta local por la publicada en la nube. */
+export async function replaceProducts(products: Product[], version: number): Promise<void> {
+  await tx(['products', 'kv'], 'readwrite', async (t) => {
+    const os = t.objectStore('products');
+    os.clear();
+    for (const p of products) os.put(p);
+    t.objectStore('kv').put({ key: 'catalogVersion', value: version });
+  });
+}
+
+export async function getCatalogVersion(): Promise<number> {
+  return (await kvGet<number>('catalogVersion')) ?? 0;
+}
+
+export async function setCatalogVersion(v: number): Promise<void> {
+  await kvSet('catalogVersion', v);
+}
+
+export async function loadAllProducts(): Promise<Product[]> {
+  return getAll<Product>('products');
+}
+
+export async function loadAutoBackupState(): Promise<{ at: string; salesAt: number } | undefined> {
+  return kvGet('autoBackup');
+}
+export async function saveAutoBackupState(v: { at: string; salesAt: number }): Promise<void> {
+  await kvSet('autoBackup', v);
 }

@@ -4,9 +4,9 @@
  * o a HTML para el fallback de impresión del navegador. Así lo que sale por
  * ESC/POS y lo que sale por el fallback es exactamente igual.
  */
-import { dateTime, money, signedMoney, ticketStr } from './format';
+import { dateTime, money, signedMoney } from './format';
 import { diff, type ShiftSummary } from './report';
-import { PAY_METHODS, type Movement, type Sale, type Settings, type Shift } from './types';
+import { PAY_METHODS, ticketLabel, type Movement, type Sale, type Settings, type Shift } from './types';
 
 export type Align = 'left' | 'center' | 'right';
 
@@ -136,13 +136,14 @@ function header(b: Builder, s: Settings) {
 
 const methodLabel = (m: string) => PAY_METHODS.find((p) => p.id === m)?.label ?? m;
 
-export function saleReceipt(sale: Sale, s: Settings, opts: { reprint?: boolean } = {}): Receipt {
+export function saleReceipt(sale: Sale, s: Settings, opts: { reprint?: boolean; copy?: string } = {}): Receipt {
   const b = new Builder(s.columns);
   header(b, s);
   b.rule('=');
   b.text(opts.reprint ? 'COMANDA (REIMPRESION)' : 'COMANDA', { align: 'center', bold: true });
+  if (opts.copy) b.text(`-- ${opts.copy} --`, { align: 'center', bold: true });
   // Número bien grande: 3x ancho y alto
-  b.raw(`#${ticketStr(sale.ticketNo)}`, { align: 'center', bold: true, w: 3, h: 3 });
+  b.raw(`#${ticketLabel(sale)}`, { align: 'center', bold: true, w: 3, h: 3 });
   b.rule('-');
   for (const it of sale.items) {
     const prefix = `${it.qty}x `;
@@ -156,6 +157,12 @@ export function saleReceipt(sale: Sale, s: Settings, opts: { reprint?: boolean }
   b.pair('Pago:', methodLabel(sale.method).toUpperCase(), { bold: true });
   b.pair('Fecha:', dateTime(sale.createdAt));
   b.pair('Caja:', sale.operator);
+  if (sale.mpPaymentId) b.pair('Op. MP:', sale.mpPaymentId);
+  if (sale.qrOrderId) b.pair('Pedido QR:', sale.qrOrderId.slice(0, 8));
+  if (sale.cashGiven !== undefined && sale.cashGiven > sale.total) {
+    b.pair('Paga con:', money(sale.cashGiven));
+    b.pair('Vuelto:', money(sale.cashGiven - sale.total), { bold: true });
+  }
   if (sale.voided) {
     b.rule('*');
     b.text('*** VENTA ANULADA ***', { align: 'center', bold: true });
@@ -199,7 +206,7 @@ export function zReceipt(shift: Shift, sum: ShiftSummary, movements: Movement[],
   b.pair('Apertura:', dateTime(shift.openedAt));
   if (shift.closedAt) b.pair('Cierre:', dateTime(shift.closedAt));
   if (shift.closedBy) b.pair('Cerro:', shift.closedBy);
-  if (sum.firstTicket !== undefined) b.pair('Tickets:', `#${ticketStr(sum.firstTicket)} a #${ticketStr(sum.lastTicket!)}`);
+  if (sum.firstTicket !== undefined) b.pair('Tickets:', `#${ticketLabel({ ticketNo: sum.firstTicket, device: shift.device })} a #${ticketLabel({ ticketNo: sum.lastTicket!, device: shift.device })}`);
   b.pair('Ventas validas:', String(sum.salesCount));
   b.pair('Anuladas:', `${sum.voidedCount} (${money(sum.voidedAmount)})`);
 
@@ -208,6 +215,7 @@ export function zReceipt(shift: Shift, sum: ShiftSummary, movements: Movement[],
   b.pair(`Mercado Pago QR (${sum.byMethod.mp.count})`, money(sum.byMethod.mp.amount));
   b.pair(`Posnet/Tarjeta (${sum.byMethod.tarjeta.count})`, money(sum.byMethod.tarjeta.amount));
   b.pair('TOTAL VENTAS', money(sum.totalSales), { bold: true, h: 2 });
+  b.pair('Ticket promedio', money(sum.avgTicket));
 
   b.rule('-').text('EFECTIVO EN CAJA', { bold: true });
   b.pair('Fondo inicial', money(shift.openingCash));
@@ -235,6 +243,11 @@ export function zReceipt(shift: Shift, sum: ShiftSummary, movements: Movement[],
     row('Posnet/Tarjeta', sum.expected.tarjeta, shift.counted.tarjeta, d.tarjeta);
     b.pair('DIFERENCIA TOTAL', signedMoney(d.efectivo + d.mp + d.tarjeta), { bold: true, h: 2 });
     if (shift.notes) b.text(`Obs: ${shift.notes}`);
+  }
+
+  if (sum.byHour.length) {
+    b.rule('-').text('VENTAS POR HORA', { bold: true });
+    for (const h of sum.byHour) b.pair(`${h.label}  (${h.count})`, money(h.amount));
   }
 
   b.rule('-').text('UNIDADES POR PRODUCTO', { bold: true });

@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal } from '../components/ui';
-import { money, ticketStr } from '../lib/format';
-import { cartLineKey, createSale, resolveCart, saveProduct, type CartLine } from '../lib/store';
-import { CATEGORIES, PAY_METHODS, type Category, type PayMethod, type Product, type Sale } from '../lib/types';
+import { money } from '../lib/format';
+import { cartLineKey, createSale, productAvailability, resolveCart, saveProduct, type CartLine } from '../lib/store';
+import { api, type QrOrder } from '../lib/cloud';
+import { CashModal, flushTakes, loadMpPending, MpModal, QrOrdersModal, queueTake, useQrOrders } from './PosModals';
+import { CATEGORIES, PAY_METHODS, ticketLabel, type Category, type PayMethod, type Product, type Sale } from '../lib/types';
+
+const QR_KEY = 'tt-cart-qr';
 import { useApp } from '../state';
 import { OpenShift } from './OpenShift';
 
@@ -17,7 +21,19 @@ function loadCart(): CartLine[] {
 }
 
 export function Pos() {
-  const { shift, products, user, settings, reload, printSale, toast, feedback } = useApp();
+  const { shift, products, user, settings, reload, printSale, toast, feedback, publishCatalog, afterSale, remaining, stock } = useApp();
+  // si quedó un cobro MP abierto (recarga, corte), se retoma al volver
+  const [modal, setModal] = useState<null | 'cash' | 'mp' | 'qr'>(() => (loadMpPending() && loadCart().length ? 'mp' : null));
+  const [qrOrder, setQrOrder] = useState<QrOrder | null>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(QR_KEY) ?? 'null');
+    } catch {
+      return null;
+    }
+  });
+  useEffect(() => localStorage.setItem(QR_KEY, JSON.stringify(qrOrder)), [qrOrder]);
+  const cloudOn = settings.cloudEnabled && !!settings.apiKey;
+  const qr = useQrOrders(cloudOn && settings.qrOrdersEnabled && !!shift);
   const [cat, setCat] = useState<Category | 'all'>('all');
   const [cart, setCart] = useState<CartLine[]>(loadCart);
   const [picker, setPicker] = useState<Product | null>(null);
@@ -51,28 +67,43 @@ export function Pos() {
     if (soldOutMode) {
       await saveProduct({ ...p, available: !p.available });
       await reload();
+      publishCatalog();
       toast({ kind: p.available ? 'info' : 'ok', text: `${p.name}: ${p.available ? 'AGOTADO' : 'disponible otra vez'}` });
       return;
     }
     if (!p.available) return feedback(false);
+    if (productAvailability(p, remaining) <= 0) toast({ kind: 'info', text: `Ojo: según el stock no queda ${p.name}. Revisá en Stock.` });
     if (p.variants.length > 1) return setPicker(p);
     add(p.id, p.variants[0]?.label || undefined);
   };
 
-  const pay = useCallback(
-    async (method: PayMethod) => {
+  const commit = useCallback(
+    async (method: PayMethod, extra: { mpPaymentId?: string; cashGiven?: number } = {}) => {
       if (!shift || !user || payingRef.current) return;
       if (!items.length) return feedback(false);
       payingRef.current = true;
       setPaying(true);
+      setModal(null);
       try {
-        const sale = await createSale(shift.id, items, method, user, shift.operator);
+        const sale = await createSale(shift.id, items, method, user, shift.operator, {
+          device: settings.deviceCode || undefined,
+          qrOrderId: qrOrder?.id,
+          ...extra,
+        });
+        if (qrOrder) {
+          // se avisa "cobrado"; si no hay red queda en cola y se reintenta solo
+          queueTake(qrOrder.id, ticketLabel(sale));
+          flushTakes(settings).then(() => qr.refresh());
+          setQrOrder(null);
+        }
         setCart([]);
         feedback(true);
         setFlash(sale);
-        setTimeout(() => setFlash((f) => (f?.id === sale.id ? null : f)), 1600);
+        const hasChange = sale.cashGiven !== undefined && sale.cashGiven > sale.total;
+        setTimeout(() => setFlash((f) => (f?.id === sale.id ? null : f)), hasChange ? 3500 : 1600);
         await reload();
         if (settings.autoPrint) printSale(sale);
+        afterSale();
       } catch (e: any) {
         feedback(false);
         toast({ kind: 'error', text: `No se guardó la venta: ${e.message}` });
@@ -81,13 +112,55 @@ export function Pos() {
         setPaying(false);
       }
     },
-    [shift, user, items, settings.autoPrint, reload, printSale, toast, feedback]
+    [shift, user, items, settings, qrOrder, qr, reload, printSale, toast, feedback, afterSale]
   );
+
+  /** Botón de medio de pago: efectivo puede pedir vuelto; MP puede generar QR. */
+  const pay = useCallback(
+    (method: PayMethod) => {
+      if (!items.length || payingRef.current) return feedback(false);
+      if (method === 'efectivo' && settings.cashChange) return setModal('cash');
+      if (method === 'mp' && cloudOn && settings.mpEnabled) return setModal('mp');
+      commit(method);
+    },
+    [items, settings.cashChange, settings.mpEnabled, cloudOn, commit, feedback]
+  );
+
+  const loadQrOrder = async (o: QrOrder) => {
+    const missing = o.items.filter((i) => !products.some((p) => p.id === i.productId && p.available));
+    if (missing.length) return toast({ kind: 'error', text: `El pedido ${o.code} tiene productos que no están disponibles en esta caja: ${missing.map((m) => m.name).join(', ')}` });
+    if (cart.length && !confirm('Hay un pedido cargado en la caja. ¿Reemplazarlo por el pedido QR?')) return;
+    try {
+      // se reserva para esta caja: ninguna otra lo puede cobrar
+      await api(settings, 'orders/claim', { method: 'POST', json: { id: o.id, device: settings.deviceCode || settings.deviceName } });
+    } catch (e: any) {
+      qr.refresh();
+      return toast({ kind: 'error', text: e.message });
+    }
+    if (qrOrder && qrOrder.id !== o.id) api(settings, 'orders/release', { method: 'POST', json: { id: qrOrder.id } }).catch(() => {});
+    const lines = o.items.map((i) => ({ key: cartLineKey(i.productId, i.variantLabel), productId: i.productId, qty: i.qty, variantLabel: i.variantLabel }));
+    const localTotal = resolveCart(lines, products).reduce((a, i) => a + i.unitPrice * i.qty, 0);
+    if (localTotal !== o.total)
+      toast({ kind: 'info', sticky: true, text: `Ojo: el cliente vio ${money(o.total)} y en esta caja da ${money(localTotal)} (precios distintos). Cobrá lo que corresponda y publicá la carta.` });
+    setCart(lines);
+    setQrOrder(o);
+    setModal(null);
+    qr.refresh();
+  };
+
+  // si el pedido QR se vacía sin cobrar, se libera para que lo cobre cualquiera
+  useEffect(() => {
+    if (cart.length === 0 && qrOrder && !payingRef.current) {
+      api(settings, 'orders/release', { method: 'POST', json: { id: qrOrder.id } }).catch(() => {});
+      setQrOrder(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cart.length]);
 
   // atajos de teclado para notebook: F1/F2/F3 cobran, Esc vacía
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === 'INPUT' || picker) return;
+      if ((e.target as HTMLElement)?.tagName === 'INPUT' || picker || modal) return;
       if (e.key === 'F1') (e.preventDefault(), pay('efectivo'));
       else if (e.key === 'F2') (e.preventDefault(), pay('mp'));
       else if (e.key === 'F3') (e.preventDefault(), pay('tarjeta'));
@@ -95,7 +168,7 @@ export function Pos() {
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
-  }, [pay, picker]);
+  }, [pay, picker, modal]);
 
   if (!shift) return <OpenShift />;
 
@@ -114,6 +187,11 @@ export function Pos() {
               {c.label}
             </button>
           ))}
+          {cloudOn && settings.qrOrdersEnabled && (
+            <button className={`cat qr-toggle ${qr.orders.length ? 'pulse' : ''}`} onClick={() => setModal('qr')} data-testid="qr-orders">
+              📱 Pedidos QR ({qr.orders.length})
+            </button>
+          )}
           <button className={`cat soldout-toggle ${soldOutMode ? 'active' : ''}`} onClick={() => setSoldOutMode((v) => !v)} data-testid="soldout-toggle">
             {soldOutMode ? '✓ Listo' : 'Agotar…'}
           </button>
@@ -128,6 +206,9 @@ export function Pos() {
                   <div className="grid">
                     {g.items.map((p) => {
                       const q = qtyByProduct.get(p.id) ?? 0;
+                      const avail = productAvailability(p, remaining);
+                      const variants = p.variants.length ? p.variants : [{ label: '', components: [{ item: p.name, qty: 1 }] }];
+                      const low = variants.some((v) => v.components.some((c) => remaining[c.item] !== undefined && remaining[c.item] <= (stock[c.item]?.alert ?? 0)));
                       return (
                         <button
                           key={p.id}
@@ -141,6 +222,11 @@ export function Pos() {
                           {q > 0 && <span className="tile-qty">{q}</span>}
                           {!p.available && <span className="tile-out">AGOTADO</span>}
                           {p.variants.length > 1 && <span className="tile-choice">elegir</span>}
+                          {p.available && avail !== Infinity && (avail <= 0 || low) && (
+                            <span className={`tile-stock ${avail <= 0 ? 'none' : ''}`} data-testid={`stock-${p.id}`}>
+                              {avail <= 0 ? 'SIN STOCK' : `quedan ${avail}`}
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -153,7 +239,10 @@ export function Pos() {
 
       <aside className="cart">
         <div className="cart-head">
-          <h2>Pedido {count > 0 && <span className="muted">· {count} u.</span>}</h2>
+          <h2>
+            Pedido {count > 0 && <span className="muted">· {count} u.</span>}
+            {qrOrder && <span className="tag qr-tag">QR {qrOrder.code}</span>}
+          </h2>
           {cart.length > 0 && (
             <button className="btn ghost small" onClick={() => setCart([])} data-testid="cart-clear">
               Vaciar
@@ -225,11 +314,35 @@ export function Pos() {
         </Modal>
       )}
 
+      {modal === 'cash' && <CashModal total={total} onClose={() => setModal(null)} onConfirm={(given) => commit('efectivo', { cashGiven: given })} />}
+      {modal === 'mp' && (
+        <MpModal total={total} onClose={() => setModal(null)} onPaid={(id) => commit('mp', { mpPaymentId: id })} onManual={() => commit('mp')} />
+      )}
+      {modal === 'qr' && (
+        <QrOrdersModal
+          orders={qr.orders}
+          error={qr.error}
+          onClose={() => setModal(null)}
+          onLoad={loadQrOrder}
+          onCancel={async (o) => {
+            try {
+              await api(settings, 'orders/cancel', { method: 'POST', json: { id: o.id } });
+              await qr.refresh();
+            } catch (e: any) {
+              toast({ kind: 'error', text: e.message });
+            }
+          }}
+        />
+      )}
+
       {flash && (
-        <div className={`flash pay-${flash.method}`} onClick={() => setFlash(null)} data-testid="flash">
-          <div className="flash-no">#{ticketStr(flash.ticketNo)}</div>
+        <div className={`flash pay-${flash.method}`} style={{ animationDuration: flash.cashGiven !== undefined && flash.cashGiven > flash.total ? '3.5s' : undefined }} onClick={() => setFlash(null)} data-testid="flash">
+          <div className="flash-no">#{ticketLabel(flash)}</div>
           <div className="flash-total">{money(flash.total)}</div>
           <div className="flash-method">{PAY_METHODS.find((p) => p.id === flash.method)?.label} · COBRADO ✓</div>
+          {flash.cashGiven !== undefined && flash.cashGiven > flash.total && (
+            <div className="flash-change" data-testid="flash-change">VUELTO {money(flash.cashGiven - flash.total)}</div>
+          )}
         </div>
       )}
     </div>

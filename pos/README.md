@@ -1,8 +1,13 @@
 # TuTrago POS — Barra, comandas y caja (piloto Voyant Groove Vol. 4)
 
-POS de barra **offline-first** para una sola caja: venta en 1 toque, comanda impresa en
-térmica de **58 mm ESC/POS**, apertura/movimientos/anulaciones/arqueo y **Ticket Z**.
-Todo se guarda en el dispositivo (IndexedDB). No necesita Internet ni servidor.
+POS de barra **offline-first**: venta en 1 toque, comanda impresa en térmica de **58 mm ESC/POS**,
+apertura/movimientos/anulaciones/arqueo, **Ticket Z**, stock, vuelto, backup automático.
+Todo se guarda en el dispositivo (IndexedDB): **vende aunque no haya Internet**.
+
+Opcional, con la nube (Vercel + Postgres): varias cajas sincronizadas, panel en vivo para el
+organizador (`/panel`), carta compartida, cobro con **QR de Mercado Pago** por el monto exacto
+y **pedidos desde el celular** del público (`/pedir`). Si la red se cae, la caja sigue y
+sube lo pendiente cuando vuelve.
 
 > Vive aparte del monorepo (`apps/`, `packages/` no se tocaron) para no depender de
 > Postgres/Redis/Nest el sábado.
@@ -15,7 +20,10 @@ npm install
 npm start            # build + servidor en http://localhost:4173  (abrir en Chrome o Edge)
 ```
 
-- Desarrollo: `npm run dev` · Tests: `npm test` (unitarios) y `npm run e2e` (Chrome real, recorrido completo).
+- Desarrollo: `npm run dev` (+ `npm run api` para la API local) · Tests: `npm test` (lógica + API
+  contra Postgres) y `npm run e2e` (Chrome real: festival, impresoras, nube con 2 cajas, MP, pedidos QR,
+  panel, offline). Los tests de API/e2e usan un Postgres de docker:
+  `docker run -d --name tutrago-pos-testdb -e POSTGRES_PASSWORD=tt -e POSTGRES_DB=tt -p 54329:5432 postgres:16-alpine`.
 - Una vez abierta, la app queda cacheada (service worker): funciona aunque se caiga el WiFi/4G
   y aunque se recargue la pestaña. Instalable como app (ícono "Instalar" de Chrome).
 - Imprimir sin diálogo con el fallback del navegador: abrir Chrome con
@@ -30,6 +38,29 @@ npm start            # build + servidor en http://localhost:4173  (abrir en Chro
 
 **Cambiá los PIN en Ajustes → Usuarios antes del evento.**
 
+## Publicar en Vercel (una vez)
+
+1. `cd pos && npx vercel login` y después `npx vercel link` (proyecto nuevo `tutrago-pos`, root = `pos`).
+2. Base de datos: en el panel de Vercel → Storage → **Neon (Postgres)** → conectar al proyecto
+   (crea `DATABASE_URL`). Las tablas se crean solas en el primer uso.
+3. Variables de entorno (Production):
+   - `POS_API_KEY`: clave larga al azar (es la "clave de caja" que se carga en Ajustes y en `/panel`).
+   - `PANEL_KEY`: otra clave, **sólo lectura**, para el panel en vivo (no puede tocar precios ni ventas).
+   - `MP_ACCESS_TOKEN`: Access Token de la cuenta de Mercado Pago del organizador (opcional).
+4. `npx vercel deploy --prod`.
+5. En cada caja (entrando como admin): Ajustes → Nube → clave de caja, letra (A, B…), **Probar
+   conexión**, activar "Sincronizar". En la caja principal: **Publicar carta de esta caja**.
+6. Después del ensayo: Ajustes → Nube → **Borrar datos de la nube** (la carta queda) para que el
+   panel del sábado arranque en cero.
+
+Sin Vercel también funciona: `npm start` en la notebook (sólo offline, sin panel/MP/pedidos QR).
+
+### Abrir la caja (modo kiosco)
+
+`launchers/iniciar-caja-windows.bat` (doble clic) o `launchers/iniciar-caja-linux.sh`: abre Chrome
+a pantalla completa con un perfil propio y **imprime sin diálogo** (`--kiosk-printing`).
+Editá la `URL` adentro si el dominio de Vercel es otro.
+
 ## Pantallas
 
 - **Vender**: grilla por categoría (Tragos, Cervezas, Sin Alcohol, Promos). Tocás bebidas →
@@ -40,11 +71,32 @@ npm start            # build + servidor en http://localhost:4173  (abrir en Chro
   desglosadas: 1 "Last Call" = 2 Schneider), ingresos/egresos con motivo, anulación con motivo,
   reimpresión, **Cerrar caja / Arqueo** (ciego para cajeros, configurable), Ticket Z,
   CSV ventas / CSV resumen / JSON. Al cerrar se baja el CSV de ventas como backup automático.
+- **Stock**: cargás cuántas unidades hay (latas, vasos) y se descuenta solo con cada venta, promos
+  desglosadas. Los botones avisan "quedan N" / "SIN STOCK".
 - **Carta** (admin): precios, nombres, orden, composición de promos, alta/baja.
 - **Ajustes**: impresora y **ticket de prueba**, papel 58/80 mm, avance de papel, corte;
-  evento; arqueo ciego; PIN admin para anular; usuarios; backup/restauración.
+  caja (vuelto, copias, backup automático); nube y pagos; evento; arqueo ciego; PIN admin para
+  anular; usuarios; backup/restauración; cartel A4 con el QR de pedidos.
+- **Vuelto**: al tocar Efectivo se abre la calculadora ("paga con" → vuelto en grande). Enter o
+  EXACTO cobra sin vuelto. Se puede apagar en Ajustes → Caja.
+- **MP QR** (con nube + `MP_ACCESS_TOKEN`): muestra un QR por el monto exacto y registra la venta
+  sola cuando el pago se acredita (con el número de operación en el ticket). Si algo falla,
+  "Ya vi el pago" confirma a mano. Si se recarga la página a mitad del cobro, se retoma el mismo
+  QR; al tocar Cancelar se consulta una última vez por si el pago justo entró. Nunca duplica.
+- **Pedidos QR**: el público escanea el cartel, arma el pedido en `/pedir` y recibe un código
+  (ej. `K27`). En la caja aparece "📱 Pedidos QR (n)" → Cargar y cobrar → al cliente le figura
+  "cobrado". Al cargarlo queda reservado para esa caja (otra no lo puede cobrar); si se vacía sin
+  cobrar, vuelve a la lista. Los precios los pone el servidor, no el celular; límite anti-spam por
+  IP. Si el aviso de "cobrado" no sale por falta de red, se reintenta solo.
+- **Panel en vivo** (`/panel`): totales por medio de pago, ventas por hora, cajas en línea,
+  unidades, más vendidos y últimas ventas de todas las cajas.
 
 ## Impresora térmica
+
+**Impresora del evento: Dualtek 58HB6** (58 mm, 5V/1A). No hay ficha pública del modelo; por
+el formato es una portátil USB + Bluetooth ESC/POS. Probar en este orden: Bluetooth BLE
+(celular/tablet Android con Chrome) → Serie/Bluetooth clásico (emparejada en Windows) →
+Navegador con el driver instalado (USB) usando el lanzador kiosco.
 
 Conexiones (Ajustes → Impresora):
 
@@ -89,10 +141,11 @@ El brief pedía una entrevista de estilo antes de codear; para llegar al viernes
 - **Arqueo**: ciego para cajeros (no ven lo esperado hasta cerrar); el admin ve todo.
 - **Numeración**: correlativa global (no se reinicia entre cajas).
 
-## Pendiente / fuera de alcance del sábado
+## Límites conocidos
 
-- **Pedido por QR desde el celular**: no se hizo (necesita servidor). El monorepo ya
-  tiene un flujo de pedido por celular (`apps/client-app` + `apps/api`) para retomar después.
-- Una sola caja por dispositivo: dos tablets no se sincronizan entre sí.
-- Probado con Chrome real y una impresora **simulada** (Web Serial falso + bridge a archivo);
-  **falta la prueba con la impresora térmica real** (checklist de arriba).
+- Mercado Pago está probado contra un MP **simulado**: hay que hacer un cobro real chico con el
+  token de la cuenta antes del evento.
+- El stock es por caja (cada dispositivo descuenta lo suyo); el panel suma las unidades de todas.
+- La carta compartida es "gana el último que publica".
+- Impresión probada con impresoras **simuladas** (USB, BLE, serie, bridge y diálogo del navegador);
+  **falta la prueba con la Dualtek real** (checklist de arriba).

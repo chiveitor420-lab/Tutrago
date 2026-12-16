@@ -29,13 +29,14 @@ export function textToVariants(text: string, product: Product, previous: Variant
 }
 
 export function Carta() {
-  const { products, user, reload, toast } = useApp();
+  const { products, user, reload, toast, publishCatalog } = useApp();
   const [edit, setEdit] = useState<Product | null>(null);
   const isAdmin = user?.role === 'admin';
 
   const toggle = async (p: Product) => {
     await saveProduct({ ...p, available: !p.available });
     await reload();
+    publishCatalog();
   };
 
   const move = async (p: Product, dir: -1 | 1) => {
@@ -46,6 +47,7 @@ export function Carta() {
     await saveProduct({ ...p, sort: other.sort });
     await saveProduct({ ...other, sort: p.sort });
     await reload();
+    publishCatalog();
   };
 
   return (
@@ -114,6 +116,7 @@ export function Carta() {
           onSaved={async (p) => {
             await saveProduct(p);
             await reload();
+            publishCatalog();
             toast({ kind: 'ok', text: `${p.name} guardado` });
             setEdit(null);
           }}

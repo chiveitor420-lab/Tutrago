@@ -1,5 +1,5 @@
 // TuTrago POS service worker: deja la app usable sin Internet una vez cargada.
-const CACHE = 'tutrago-pos-v1';
+const CACHE = 'tutrago-pos-v3';
 self.addEventListener('install', (e) => {
   // precache del shell + los assets con hash que referencia index.html
   e.waitUntil(
@@ -24,16 +24,25 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  // la API siempre va a la red (datos vivos: pagos, pedidos, panel)
+  if (url.pathname.startsWith('/api/')) return;
   if (req.mode === 'navigate') {
-    // red primero (para tomar actualizaciones), cache si no hay red
+    // red primero con 3 s de tope (señal mala de festival): si no, la copia guardada
     e.respondWith(
-      fetch(req)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put('/index.html', copy));
-          return res;
-        })
-        .catch(() => caches.match('/index.html'))
+      (async () => {
+        const cached = () => caches.match('/index.html');
+        try {
+          const res = await Promise.race([fetch(req), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 3000))]);
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put('/index.html', copy));
+            return res;
+          }
+          return (await cached()) || res;
+        } catch {
+          return (await cached()) || Response.error();
+        }
+      })()
     );
     return;
   }

@@ -5,7 +5,7 @@ import { useApp } from '../state';
 import { TRANSPORT_LABELS } from '../lib/printer';
 
 export function OpenShift() {
-  const { user, reload, toast, feedback, printerState, settings, setView } = useApp();
+  const { user, reload, toast, feedback, printerState, settings, setView, afterSale } = useApp();
   const [amount, setAmount] = useState<number | null>(null);
   const [operator, setOperator] = useState(user?.name ?? '');
   const [busy, setBusy] = useState(false);
@@ -14,7 +14,8 @@ export function OpenShift() {
     if (amount === null) return toast({ kind: 'error', text: 'Ingresá el cambio inicial (puede ser 0)' });
     setBusy(true);
     try {
-      await openShift(amount, user!, operator);
+      await openShift(amount, user!, operator, settings.deviceCode);
+      afterSale();
       feedback(true);
       toast({ kind: 'ok', text: 'Caja abierta. ¡Buena noche!' });
       await reload();

@@ -71,6 +71,7 @@ test('recorrido completo del festival', async ({ page }) => {
   await expect(page.getByTestId('cart-total')).toHaveText('$26.500');
   await page.screenshot({ path: 'test-results/03-pos-carrito.png' });
   await page.getByTestId('pay-efectivo').click();
+  await page.getByTestId('cash-exact').click();
   await expect(page.getByTestId('flash')).toContainText('#0001');
   await page.screenshot({ path: 'test-results/04-cobrado.png' });
   await expect.poll(async () => (await jobs(page)).length).toBe(2);
@@ -93,6 +94,7 @@ test('recorrido completo del festival', async ({ page }) => {
 
   await page.getByTestId('tile-gin-tonic').click();
   await page.getByTestId('pay-efectivo').click();
+  await page.getByTestId('cash-exact').click();
   await expect(page.getByTestId('flash')).toContainText('#0004');
   await expect.poll(async () => (await jobs(page)).length).toBe(5);
   expect((await jobs(page))[2]).toContain('MERCADO PAGO QR');
@@ -234,7 +236,7 @@ test('sin Internet: la app abre y vende igual (service worker)', async ({ page, 
   await page.getByTestId('open-submit').click();
   await expect(page.getByText('Sin red · OK')).toBeVisible();
   await page.getByTestId('tile-agua').click();
-  await page.getByTestId('pay-efectivo').dblclick(); // doble toque: una sola venta
+  await page.getByTestId('pay-tarjeta').dblclick(); // doble toque: una sola venta
   await expect(page.getByTestId('flash')).toContainText('#0001');
   await expect(page.getByText('Próx. #0002')).toBeVisible();
   await context.setOffline(false);

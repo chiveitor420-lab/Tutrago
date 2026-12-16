@@ -13,6 +13,14 @@ export default defineConfig({
     acceptDownloads: true,
   },
   webServer: [
+    {
+      // API local contra el Postgres de pruebas (docker: tutrago-pos-testdb en :54329), MP simulado
+      command:
+        'docker exec tutrago-pos-testdb psql -q -U postgres -d tt -c "drop table if exists tt_sales, tt_movements, tt_shifts, tt_devices, tt_kv, tt_qr_orders" && npx tsx server/dev-api.ts',
+      url: 'http://localhost:8787/api/health',
+      reuseExistingServer: false,
+      env: { DATABASE_URL: 'postgres://postgres:tt@localhost:54329/tt', POS_API_KEY: 'e2e-key', MP_MOCK: '1', API_PORT: '8787' },
+    },
     { command: 'npx vite build && npx vite preview --port 4173 --strictPort', url: 'http://localhost:4173', reuseExistingServer: false, timeout: 60_000 },
     { command: 'rm -f test-results/bridge.bin; mkdir -p test-results; node bridge/print-bridge.mjs --file test-results/bridge.bin', url: 'http://localhost:9123/status', reuseExistingServer: false },
   ],
