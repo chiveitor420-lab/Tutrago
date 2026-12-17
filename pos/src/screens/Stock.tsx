@@ -1,3 +1,4 @@
+import { X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { removeStock, setStock, stockItems } from '../lib/store';
 import { useApp } from '../state';
@@ -83,13 +84,13 @@ function StockRow(props: {
       <td>
         <b>{props.item}</b>
       </td>
-      <td className={`num big ${tone}`} data-testid={`left-${id}`}>
+      <td className={`num big ${tone}`} data-label="Quedan" data-testid={`left-${id}`}>
         {left === undefined ? <span className="muted">—</span> : left}
       </td>
-      <td>
+      <td data-label="Conteo">
         <input className="mini" inputMode="numeric" value={count} onChange={(e) => setCount(e.target.value.replace(/\D/g, ''))} placeholder="0" data-testid={`count-${id}`} />
       </td>
-      <td>
+      <td data-label="Avisar con">
         <input className="mini" inputMode="numeric" value={alert} onChange={(e) => setAlert(e.target.value.replace(/\D/g, ''))} />
       </td>
       <td className="actions-cell">
@@ -97,8 +98,8 @@ function StockRow(props: {
           {props.tracked ? 'Recontar' : 'Guardar'}
         </button>
         {props.tracked && (
-          <button className="btn small ghost" onClick={props.onRemove} title="Dejar de controlar">
-            ✕
+          <button className="btn small ghost" onClick={props.onRemove} title="Dejar de controlar" aria-label="Dejar de controlar">
+            <X className="ic" size={16} />
           </button>
         )}
       </td>

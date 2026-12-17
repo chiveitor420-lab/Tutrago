@@ -17,7 +17,7 @@ export function App() {
       ) : (
         <div className="app">
           <TopBar />
-          <main className="main">
+          <main className={`main view-${view}`}>
             {view === 'pos' && <Pos />}
             {view === 'caja' && <Caja />}
             {view === 'stock' && <Stock />}

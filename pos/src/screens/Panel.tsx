@@ -150,7 +150,7 @@ export function Panel() {
       <div className="two-col">
         <div className="card">
           <h3>Cajas</h3>
-          <table className="table">
+          <table className="table cajas">
             <tbody>
               {data.devices.map((d: any) => {
                 const ago = (now - new Date(d.last_seen).getTime()) / 60000;

@@ -1,3 +1,4 @@
+import { Printer } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Modal, MoneyInput, PinPad, Stat } from '../components/ui';
 import { download, salesCsv, stamp, summaryCsv } from '../lib/export';
@@ -378,7 +379,8 @@ function ShiftActions({ shift, sales, movements }: { shift: Shift; sales: Sale[]
   return (
     <div className="actions">
       <button className="btn primary big" onClick={() => printReceipt(z())} data-testid="print-z">
-        🖨 Imprimir Ticket Z
+        <Printer className="ic" size={17} />
+        Imprimir Ticket Z
       </button>
       <button className="btn big" onClick={() => printHtml(z(), settings)}>
         Vista imprimible

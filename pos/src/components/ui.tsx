@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { Cloud, CloudOff, Delete, LogOut, Printer, Wifi, WifiOff, X } from 'lucide-react';
 import { money, parseMoney } from '../lib/format';
 import { useApp, type View } from '../state';
 
@@ -13,8 +14,8 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
       <div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-label={title}>
         <div className="modal-head">
           <h2>{title}</h2>
-          <button className="btn ghost" onClick={onClose} aria-label="Cerrar">
-            ✕
+          <button className="btn ghost small" onClick={onClose} aria-label="Cerrar">
+            <X className="ic" size={18} />
           </button>
         </div>
         <div className="modal-body">{children}</div>
@@ -64,7 +65,7 @@ export function PinPad({ onSubmit, error, length = 4 }: { onSubmit: (pin: string
           0
         </button>
         <button className="btn pin-key ghost" onClick={() => setPin((p) => p.slice(0, -1))}>
-          ⌫
+          <Delete className="ic" size={22} strokeWidth={1.75} />
         </button>
       </div>
     </div>
@@ -131,7 +132,7 @@ export function Toasts() {
             </button>
           )}
           <button className="btn ghost small" onClick={() => dismiss(t.id)} aria-label="Cerrar aviso">
-            ✕
+            <X className="ic" size={16} />
           </button>
         </div>
       ))}
@@ -162,18 +163,28 @@ export function TopBar() {
         ))}
       </nav>
       <div className="status">
-        <span className="pill" title="Próximo ticket">
+        <span className="pill hide-sm" title="Próximo ticket">
           Próx. #{settings.deviceCode ? `${settings.deviceCode}-` : ''}
           {nextTicket.toString().padStart(4, '0')}
         </span>
-        <span className={`pill ${shift ? 'ok' : 'warn'}`}>{shift ? `Caja #${shift.number} abierta` : 'Caja cerrada'}</span>
+        <span className={`pill ${shift ? 'ok' : 'warn'}`}>
+          {shift ? (
+            <span>
+              <span className="pill-txt">Caja </span>#{shift.number}
+              <span className="pill-txt"> abierta</span>
+            </span>
+          ) : (
+            'Caja cerrada'
+          )}
+        </span>
         <button
           className={`pill btnpill ${printerState.connected && !printerState.error ? 'ok' : 'bad'}`}
           onClick={() => setView('ajustes')}
           title={printerState.error ?? printerState.name ?? 'Sin impresora'}
           data-testid="printer-pill"
         >
-          🖨 {printerState.busy ? 'Imprimiendo…' : printerState.connected && !printerState.error ? 'OK' : 'Revisar'}
+          <Printer className="ic" size={14} />
+          <span className="pill-txt">{printerState.busy ? 'Imprimiendo…' : printerState.connected && !printerState.error ? 'OK' : 'Revisar'}</span>
         </button>
         {settings.cloudEnabled && (
           <button
@@ -182,14 +193,17 @@ export function TopBar() {
             title={(cloud.error ? cloud.error + ' · ' : '') + 'Tocá para sincronizar ahora'}
             data-testid="cloud-pill"
           >
-            ☁ {cloud.state === 'error' ? `sin nube · ${cloud.pending} pend.` : cloud.pending ? `${cloud.pending} pend.` : 'OK'}
+            {cloud.state === 'error' ? <CloudOff className="ic" size={14} /> : <Cloud className="ic" size={14} />}
+            <span className="pill-txt">{cloud.state === 'error' ? `sin nube · ${cloud.pending} pend.` : cloud.pending ? `${cloud.pending} pend.` : 'OK'}</span>
           </button>
         )}
-        <span className={`pill ${online ? '' : 'warn'}`} title="La app funciona sin Internet">
+        <span className={`pill hide-sm ${online ? '' : 'warn'}`} title="La app funciona sin Internet">
+          {online ? <Wifi className="ic" size={14} /> : <WifiOff className="ic" size={14} />}
           {online ? 'Online' : 'Sin red · OK'}
         </span>
         <button className="pill btnpill" onClick={logout} title="Cerrar sesión" data-testid="logout">
-          {user?.name} ⏻
+          <span className="pill-txt">{user?.name}</span>
+          <LogOut className="ic" size={14} />
         </button>
       </div>
     </header>

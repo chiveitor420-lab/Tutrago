@@ -1,3 +1,4 @@
+import { Printer } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { api, pullCatalog, pushCatalog } from '../lib/cloud';
@@ -100,7 +101,8 @@ function PrinterSettings() {
               {settings.transport === 'system' ? 'Usar navegador' : 'Conectar impresora'}
             </button>
             <button className="btn accent huge" onClick={() => printReceipt(test)} disabled={switching} data-testid="print-test">
-              🖨 Imprimir ticket de prueba
+              <Printer className="ic" size={17} />
+              Imprimir ticket de prueba
             </button>
           </div>
           <div className="form-grid">

@@ -1,3 +1,4 @@
+import { ArrowDown, ArrowUp } from 'lucide-react';
 import { useState } from 'react';
 import { Modal, MoneyInput } from '../components/ui';
 import { money } from '../lib/format';
@@ -92,10 +93,10 @@ export function Carta() {
                       {isAdmin && (
                         <>
                           <button className="btn small" onClick={() => move(p, -1)} aria-label="Subir">
-                            ↑
+                            <ArrowUp className="ic" size={15} />
                           </button>
                           <button className="btn small" onClick={() => move(p, 1)} aria-label="Bajar">
-                            ↓
+                            <ArrowDown className="ic" size={15} />
                           </button>
                           <button className="btn small" onClick={() => setEdit(p)} data-testid={`edit-${p.id}`}>
                             Editar

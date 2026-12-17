@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "TuTrago POS de barra + caja + arqueo (offline-first, impresoras t\u00e9rmicas 58mm ESC/POS)",
+  "description": "TuTrago POS de barra + caja + arqueo (offline-first, impresoras térmicas 58mm ESC/POS)",
   "scripts": {
     "dev": "vite --host",
     "build": "tsc --noEmit -p . && vite build",
@@ -16,6 +16,9 @@
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.api.json"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
+    "lucide-react": "^1.94.0",
     "postgres": "^4.3.0",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",

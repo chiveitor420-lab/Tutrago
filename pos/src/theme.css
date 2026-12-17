@@ -1,42 +1,53 @@
 /* =====================================================================
-   TEMA TuTrago — acá se cambia toda la estética (colores, tamaños, fuente).
-   Pensado para barra oscura a las 2 AM: fondo negro, alto contraste.
+   TEMA TuTrago — paleta "Grafito y cielo" (propuesta de rediseño, nov. 2026).
+   Base azulada casi negra, texto blanco frío, acento celeste.
+   El color se usa sólo cuando significa algo (ok / aviso / error, acento).
+   Acá se cambia toda la estética (colores, tamaños, fuente).
    ===================================================================== */
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+
 :root {
-  /* base */
-  --bg: #07070a;
-  --surface: #121218;
-  --surface-2: #1b1b24;
-  --line: #2c2c3a;
-  --text: #f5f5f7;
-  --muted: #9a9aae;
+  color-scheme: dark;
 
-  /* marca */
-  --accent: #c6ff00;        /* verde lima neón */
-  --accent-ink: #0a0a0a;
+  /* superficies */
+  --bg: #0D1013;          /* Noche */
+  --surface: #161A1F;     /* s1 */
+  --surface-2: #1F252B;   /* s2 */
+  --surface-3: #283038;   /* s3 (hover) */
+  --line: #252E36;
+  --line-2: #33404A;
+  --text: #F4F7FA;
+  --muted: #95A1AD;
 
-  /* estados */
-  --ok: #2ee66b;
-  --warn: #ffb020;
-  --bad: #ff3b5c;
+  /* acción principal (botón claro) y acento de marca */
+  --act: #F4F7FA;
+  --act-ink: #0D1013;
+  --accent: #9CCBF2;      /* cielo */
+  --accent-ink: #0D1013;
 
-  /* categorías de la carta */
-  --cat-tragos: #ff2bd6;
-  --cat-cervezas: #ffb020;
-  --cat-sinalcohol: #21d4fd;
-  --cat-promos: #c6ff00;
+  /* estados (suaves) */
+  --ok: #9FDDBF;
+  --warn: #F2D58C;
+  --bad: #F2A694;
 
-  /* medios de pago */
-  --pay-efectivo: #2ee66b;
-  --pay-mp: #00b1ea;
-  --pay-tarjeta: #9b6bff;
+  /* categorías y medios de pago: neutros a propósito (minimalista).
+     Si algún día se quiere volver a color, se cambia acá. */
+  --cat-tragos: var(--text);
+  --cat-cervezas: var(--text);
+  --cat-sinalcohol: var(--text);
+  --cat-promos: var(--text);
+  --pay-efectivo: var(--ok);
+  --pay-mp: var(--accent);
+  --pay-tarjeta: var(--text);
 
   /* tamaños táctiles */
   --tile-min: 168px;        /* ancho mínimo de cada botón de bebida */
-  --tile-h: 118px;          /* alto de cada botón de bebida */
-  --pay-h: 84px;            /* alto de los botones de cobro */
-  --radius: 14px;
-  --font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --font-size: 17px;
+  --tile-h: 112px;          /* alto de cada botón de bebida */
+  --pay-h: 76px;            /* alto de los botones de cobro */
+  --radius: 12px;
+  --font: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-size: 16px;
   --cart-w: 380px;
 }

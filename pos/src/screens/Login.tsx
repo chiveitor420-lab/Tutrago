@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { PinPad } from '../components/ui';
 import { useApp } from '../state';
 import type { User } from '../lib/types';
@@ -23,15 +24,19 @@ export function Login() {
               .sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === 'cajero' ? -1 : 1))
               .map((u) => (
                 <button key={u.id} className={`btn user-btn ${u.role}`} onClick={() => setSel(u)} data-testid={`user-${u.id}`}>
-                  <b>{u.name}</b>
-                  <small>{u.role === 'admin' ? 'Admin / Organizador' : 'Cajero / Barra'}</small>
+                  <span>
+                    <b>{u.name}</b>
+                    <small>{u.role === 'admin' ? 'Admin / Organizador' : 'Cajero / Barra'}</small>
+                  </span>
+                  <ChevronRight className="ic" size={18} />
                 </button>
               ))}
           </div>
         ) : (
           <div className="pin-step">
             <button className="btn ghost" onClick={() => (setSel(null), setError(undefined))}>
-              ← {sel.name}
+              <ArrowLeft className="ic" size={16} />
+              {sel.name}
             </button>
             <PinPad
               length={sel.pin.length}

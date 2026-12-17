@@ -1,3 +1,4 @@
+import { CheckCircle2, Minus, Plus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { money } from '../lib/format';
 import { CATEGORIES } from '../lib/types';
@@ -102,7 +103,7 @@ export function Pedir() {
           )}
           {order.status === 'taken' && (
             <>
-              <div className="pedir-code ok">✓</div>
+              <div className="pedir-code ok"><CheckCircle2 size={112} strokeWidth={1.5} /></div>
               <h2 data-testid="pedir-taken">¡Pedido {order.code} cobrado! Retiralo en la barra.</h2>
             </>
           )}
@@ -185,12 +186,12 @@ export function Pedir() {
                     {l.variantLabel && <small className="muted"> · {l.variantLabel}</small>}
                   </span>
                   <span className="cl-qty">
-                    <button className="btn qty" onClick={() => add(p, l.variantLabel, -1)}>
-                      −
+                    <button className="btn qty" onClick={() => add(p, l.variantLabel, -1)} aria-label="Restar">
+                      <Minus className="ic" size={16} />
                     </button>
                     <b>{l.qty}</b>
-                    <button className="btn qty" onClick={() => add(p, l.variantLabel, 1)}>
-                      +
+                    <button className="btn qty" onClick={() => add(p, l.variantLabel, 1)} aria-label="Sumar">
+                      <Plus className="ic" size={16} />
                     </button>
                   </span>
                 </div>

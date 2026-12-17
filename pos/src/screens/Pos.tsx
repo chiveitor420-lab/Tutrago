@@ -1,3 +1,4 @@
+import { Ban, Banknote, Check, CreditCard, Minus, Plus, QrCode, Smartphone } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal } from '../components/ui';
 import { money } from '../lib/format';
@@ -189,11 +190,13 @@ export function Pos() {
           ))}
           {cloudOn && settings.qrOrdersEnabled && (
             <button className={`cat qr-toggle ${qr.orders.length ? 'pulse' : ''}`} onClick={() => setModal('qr')} data-testid="qr-orders">
-              📱 Pedidos QR ({qr.orders.length})
+              <Smartphone className="ic" size={15} />
+              Pedidos QR ({qr.orders.length})
             </button>
           )}
           <button className={`cat soldout-toggle ${soldOutMode ? 'active' : ''}`} onClick={() => setSoldOutMode((v) => !v)} data-testid="soldout-toggle">
-            {soldOutMode ? '✓ Listo' : 'Agotar…'}
+            {soldOutMode ? <Check className="ic" size={15} /> : <Ban className="ic" size={15} />}
+            {soldOutMode ? 'Listo' : 'Agotar…'}
           </button>
         </div>
         {soldOutMode && <div className="banner warn">Modo agotar: tocá un producto para marcarlo AGOTADO o volver a habilitarlo.</div>}
@@ -262,11 +265,11 @@ export function Pos() {
                 </div>
                 <div className="cl-qty">
                   <button className="btn qty" onClick={() => add(l.productId, l.variantLabel, -1)} aria-label="Restar">
-                    −
+                    <Minus className="ic" size={16} />
                   </button>
                   <span>{l.qty}</span>
                   <button className="btn qty" onClick={() => add(l.productId, l.variantLabel, 1)} aria-label="Sumar">
-                    +
+                    <Plus className="ic" size={16} />
                   </button>
                 </div>
                 <div className="cl-sub">{money(it.unitPrice * it.qty)}</div>
@@ -287,8 +290,12 @@ export function Pos() {
               onClick={() => pay(m.id)}
               data-testid={`pay-${m.id}`}
             >
-              <span className="pay-label">{m.short}</span>
-              <span className="pay-hint">F{i + 1} · cobrar e imprimir</span>
+              <PayIcon method={m.id} />
+              <span>
+                <span className="pay-label">{PAY_TEXT[m.id]}</span>
+                <span className="pay-hint">cobrar e imprimir</span>
+              </span>
+              <kbd className="pay-key">F{i + 1}</kbd>
             </button>
           ))}
         </div>
@@ -337,9 +344,15 @@ export function Pos() {
 
       {flash && (
         <div className={`flash pay-${flash.method}`} style={{ animationDuration: flash.cashGiven !== undefined && flash.cashGiven > flash.total ? '3.5s' : undefined }} onClick={() => setFlash(null)} data-testid="flash">
+          <div className="flash-check">
+            <Check className="ic" size={32} strokeWidth={2.5} />
+          </div>
           <div className="flash-no">#{ticketLabel(flash)}</div>
           <div className="flash-total">{money(flash.total)}</div>
-          <div className="flash-method">{PAY_METHODS.find((p) => p.id === flash.method)?.label} · COBRADO ✓</div>
+          <div className="flash-method">
+            <PayIcon method={flash.method} size={18} />
+            {PAY_METHODS.find((p) => p.id === flash.method)?.label} · Cobrado
+          </div>
           {flash.cashGiven !== undefined && flash.cashGiven > flash.total && (
             <div className="flash-change" data-testid="flash-change">VUELTO {money(flash.cashGiven - flash.total)}</div>
           )}
@@ -348,3 +361,10 @@ export function Pos() {
     </div>
   );
 }
+
+function PayIcon({ method, size = 22 }: { method: PayMethod; size?: number }) {
+  const I = method === 'efectivo' ? Banknote : method === 'mp' ? QrCode : CreditCard;
+  return <I className="ic" size={size} strokeWidth={1.75} />;
+}
+
+const PAY_TEXT: Record<PayMethod, string> = { efectivo: 'Efectivo', mp: 'MP QR', tarjeta: 'Posnet' };
