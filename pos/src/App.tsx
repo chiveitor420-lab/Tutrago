@@ -2,6 +2,7 @@ import { Toasts, TopBar } from './components/ui';
 import { Ajustes } from './screens/Ajustes';
 import { Caja } from './screens/Caja';
 import { Carta } from './screens/Carta';
+import { Cortesias } from './screens/Cortesias';
 import { Login } from './screens/Login';
 import { Pos } from './screens/Pos';
 import { Stock } from './screens/Stock';
@@ -22,6 +23,7 @@ export function App() {
             {view === 'caja' && <Caja />}
             {view === 'stock' && <Stock />}
             {view === 'carta' && <Carta />}
+            {view === 'cortesias' && (user.role === 'admin' ? <Cortesias /> : <p className="muted center">Sólo administradores.</p>)}
             {view === 'ajustes' && <Ajustes />}
           </main>
         </div>

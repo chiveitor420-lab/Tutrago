@@ -13,9 +13,14 @@
  *    GET  /api/public/menu          carta disponible
  *    POST /api/public/order         crea pedido -> código para retirar/pagar en barra
  *    GET  /api/public/order?id=     estado del pedido
+ *  Consumiciones / cortesías: ver vouchers.ts
  */
-import { HttpError, ready, dbUrl } from './db.js';
+import { HttpError, dbUrl } from './db.js';
 import { mockPay, mpCreate, mpStatus } from './mp.js';
+import {
+  courtesyStats, courtesyStatusFor, createCourtesyOrder, expireOld, markDelivered, PUBLIC_VOUCHER_ROUTES, refund, syncCourtesySales,
+  voucherRoutes, vready as ready,
+} from './vouchers.js';
 
 type Handler = (req: Request, url: URL) => Promise<unknown>;
 
@@ -59,7 +64,7 @@ const routes: Record<string, Handler> = {
   'GET health': async () => ({ ok: true, db: !!dbUrl(), mp: !!process.env.MP_ACCESS_TOKEN || process.env.MP_MOCK === '1', time: new Date().toISOString() }),
 
   'POST sync': async (req) => {
-    const b = await body<{ device: { id: string; name?: string; code?: string }; sales?: any[]; movements?: any[]; shifts?: any[] }>(req);
+    const b = await body<{ device: { id: string; name?: string; code?: string; stock?: Record<string, number> }; sales?: any[]; movements?: any[]; shifts?: any[] }>(req);
     if (!b?.device?.id) throw new HttpError(400, 'Falta device.id');
     const sales = b.sales ?? [];
     const movements = b.movements ?? [];
@@ -71,10 +76,20 @@ const routes: Record<string, Handler> = {
     await db.begin(async (t: any) => {
       await t`insert into tt_devices (id, name, code, last_seen) values (${b.device.id}, ${b.device.name ?? ''}, ${code}, now())
               on conflict (id) do update set name = excluded.name, code = excluded.code, last_seen = now()`;
+      // stock restante de esta caja (lo usa /pedir para no ofrecer cortesías sin stock)
+      const stock = b.device.stock;
+      if (stock && typeof stock === 'object' && !Array.isArray(stock)) {
+        const clean = Object.fromEntries(Object.entries(stock).filter(([k, v]) => k && typeof v === 'number' && Number.isFinite(v)).slice(0, 500));
+        await t`update tt_devices set info = coalesce(info, '{}'::jsonb) || ${t.json({ stock: clean, stockAt: new Date().toISOString() } as any)} where id = ${b.device.id}`;
+      }
       for (const s of sales) {
         if (!s?.id || typeof s.ticketNo !== 'number' || typeof s.total !== 'number' || !s.createdAt || !s.method) {
           if (s?.id) rejected.push(String(s.id));
           continue; // un registro roto no frena al resto
+        }
+        if (s.method === 'cortesia' && s.total !== 0) {
+          rejected.push(String(s.id)); // una cortesía nunca lleva plata
+          continue;
         }
         const data = { ...s, dirty: undefined, printed: undefined };
         await t`insert into tt_sales (id, device, shift_id, ticket_no, created_at, method, total, voided, data)
@@ -98,6 +113,8 @@ const routes: Record<string, Handler> = {
         await t`insert into tt_shifts (id, device, status, data) values (${s.id}, ${s.device ?? code}, ${s.status}, ${t.json({ ...s, dirty: undefined })})
                 on conflict (id) do update set status = excluded.status, data = excluded.data, updated_at = now() where tt_shifts.data is distinct from excluded.data`;
       }
+      // cortesías: anuladas devuelven el crédito, las de PIN admin suman al contador global
+      await syncCourtesySales(t, sales.filter((s) => s?.id && !rejected.includes(String(s.id))));
     });
     return { ok: true, received: { sales: sales.length, movements: movements.length, shifts: shifts.length }, rejected };
   },
@@ -126,11 +143,12 @@ const routes: Record<string, Handler> = {
     // 10 s de solapamiento para no perder escrituras concurrentes; el cliente deduplica por id
     const from = since ? new Date(new Date(since).getTime() - 10_000) : new Date(0);
     const LIMIT = 5000;
-    const [sales, movements, shifts, devices] = await Promise.all([
+    const [sales, movements, shifts, devices, courtesy] = await Promise.all([
       db`select data, updated_at from tt_sales where updated_at > ${from} order by updated_at limit ${LIMIT}`,
       db`select data from tt_movements where updated_at > ${from}`,
       db`select data from tt_shifts where updated_at > ${from}`,
       db`select id, name, code, last_seen from tt_devices order by code, name`,
+      courtesyStats(db),
     ]);
     // si se cortó por el límite, el cliente sigue pidiendo desde la última fila recibida
     const more = sales.length === LIMIT;
@@ -142,6 +160,7 @@ const routes: Record<string, Handler> = {
       movements: movements.map((r: any) => r.data),
       shifts: shifts.map((r: any) => r.data),
       devices,
+      courtesy,
     };
   },
 
@@ -164,7 +183,16 @@ const routes: Record<string, Handler> = {
     // pedidos de las últimas 6 h que siguen pendientes
     const rows = await db`select id, code, total, data, created_at from tt_qr_orders
       where status = 'pending' and created_at > now() - interval '6 hours' order by created_at`;
-    return { orders: rows.map((r: any) => ({ id: r.id, code: r.code, total: r.total, createdAt: r.created_at, items: r.data.items })) };
+    return {
+      orders: rows.map((r: any) => ({
+        id: r.id,
+        code: r.code,
+        total: r.total,
+        createdAt: r.created_at,
+        items: r.data.items,
+        courtesy: r.data.courtesy ? { name: r.data.courtesy.name, code: r.data.courtesy.code, voucherId: r.data.courtesy.voucherId, redemptionId: r.data.courtesy.redemptionId } : undefined,
+      })),
+    };
   },
 
   /** La caja "toma" el pedido al cargarlo: ninguna otra caja lo puede cobrar. */
@@ -189,8 +217,12 @@ const routes: Record<string, Handler> = {
   'POST orders/take': async (req) => {
     const b = await body<{ id: string; ticket?: string }>(req);
     const db = await ready();
-    const rows = await db`update tt_qr_orders set status = 'taken', updated_at = now(), data = data || ${db.json({ ticket: b.ticket ?? null } as any)}
-      where id = ${b.id} and status in ('pending', 'claimed') returning id`;
+    const rows = await db.begin(async (t: any) => {
+      const r = await t`update tt_qr_orders set status = 'taken', updated_at = now(), data = data || ${t.json({ ticket: b.ticket ?? null } as any)}
+        where id = ${b.id} and status in ('pending', 'claimed') returning id`;
+      if (r.length) await markDelivered(t, b.id);
+      return r;
+    });
     if (!rows.length) {
       const [r] = await db`select status from tt_qr_orders where id = ${b.id}`;
       if (r?.status === 'taken') return { ok: true, already: true };
@@ -202,7 +234,10 @@ const routes: Record<string, Handler> = {
   'POST orders/cancel': async (req) => {
     const b = await body<{ id: string }>(req);
     const db = await ready();
-    await db`update tt_qr_orders set status = 'cancelled', updated_at = now() where id = ${b.id} and status in ('pending', 'claimed')`;
+    await db.begin(async (t: any) => {
+      const r = await t`update tt_qr_orders set status = 'cancelled', updated_at = now() where id = ${b.id} and status in ('pending', 'claimed') returning id`;
+      if (r.length) await refund(t, { orderIds: [b.id] }); // si era cortesía, vuelve el crédito
+    });
     return { ok: true };
   },
 
@@ -211,7 +246,10 @@ const routes: Record<string, Handler> = {
     const b = await body<{ confirm?: string }>(req);
     if (b?.confirm !== 'BORRAR') throw new HttpError(400, 'Falta confirmación');
     const db = await ready();
-    await db`truncate tt_sales, tt_movements, tt_shifts, tt_devices, tt_qr_orders`;
+    await db.begin(async (t: any) => {
+      await t`truncate tt_sales, tt_movements, tt_shifts, tt_devices, tt_qr_orders, tt_voucher_redemptions, tt_voucher_fails`;
+      await t`update tt_vouchers set used = 0, updated_at = now()`; // los códigos quedan, con el cupo entero
+    });
     return { ok: true };
   },
 
@@ -229,7 +267,8 @@ const routes: Record<string, Handler> = {
 
   'POST public/order': async (req) => {
     const ip = (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || 'local';
-    const b = await body<{ items: { productId: string; qty: number; variantLabel?: string }[] }>(req);
+    const b = await body<{ items: { productId: string; qty: number; variantLabel?: string }[]; code?: string }>(req);
+    if (b?.code) return createCourtesyOrder(req, { code: b.code, items: b.items }, randomCode);
     if (!Array.isArray(b?.items) || !b.items.length) throw new HttpError(400, 'El pedido está vacío');
     if (b.items.length > 30) throw new HttpError(400, 'Pedido demasiado grande');
     const db = await ready();
@@ -245,8 +284,7 @@ const routes: Record<string, Handler> = {
       total += p.price * qty; // el precio lo pone el servidor, no el celular
       return { productId: p.id, name: p.name, qty, unitPrice: p.price, variantLabel: (p.variants ?? []).length > 1 ? it.variantLabel : undefined };
     });
-    await db`update tt_qr_orders set status = 'expired', updated_at = now()
-      where status in ('pending', 'claimed') and created_at < now() - interval '6 hours'`;
+    await expireOld(db);
     // anti-spam: máx. 6 pedidos abiertos por IP y 300 pendientes en total
     const [{ n_ip, n_all }] = await db`select
         count(*) filter (where data->>'ip' = ${ip} and created_at > now() - interval '15 minutes') as n_ip,
@@ -272,11 +310,14 @@ const routes: Record<string, Handler> = {
     const [r] = await db`select id, code, status, total, data from tt_qr_orders where id = ${id ?? ''}`;
     if (!r) throw new HttpError(404, 'Pedido inexistente');
     // para el cliente "claimed" (en la caja) sigue siendo pendiente
-    return { id: r.id, code: r.code, status: r.status === 'claimed' ? 'pending' : r.status, total: r.total, items: r.data.items };
+    const courtesy = await courtesyStatusFor(db, r.data);
+    return { id: r.id, code: r.code, status: r.status === 'claimed' ? 'pending' : r.status, total: r.total, items: r.data.items, courtesy };
   },
 };
 
-const PUBLIC = new Set(['GET health', 'GET public/menu', 'POST public/order', 'GET public/order']);
+Object.assign(routes, voucherRoutes);
+
+const PUBLIC = new Set(['GET health', 'GET public/menu', 'POST public/order', 'GET public/order', ...PUBLIC_VOUCHER_ROUTES]);
 const LETTERS = 'ACDEFHJKLMNPRTUVWXY'; // sin letras confusas (B/8, O/0, I/1, S/5…)
 
 function randomCode() {

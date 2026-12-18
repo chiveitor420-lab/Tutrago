@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { route } from './router.js';
 import { closeDb, sql } from './db.js';
+import { resetVoucherMigration } from './vouchers.js';
 
 const KEY = 'test-key';
 const URL_DB = process.env.TEST_DATABASE_URL ?? 'postgres://postgres:tt@localhost:54329/tt';
@@ -23,7 +24,10 @@ beforeAll(async () => {
   process.env.MP_MOCK = '1';
   process.env.PANEL_KEY = 'panel-key';
   try {
-    await sql().unsafe('drop table if exists tt_sales, tt_movements, tt_shifts, tt_devices, tt_kv, tt_qr_orders');
+    await sql().unsafe(
+      'drop table if exists tt_sales, tt_movements, tt_shifts, tt_devices, tt_kv, tt_qr_orders, tt_courtesy_config, tt_vouchers, tt_voucher_redemptions, tt_voucher_fails'
+    );
+    resetVoucherMigration();
   } catch {
     dbOk = false;
   }
@@ -143,5 +147,198 @@ describe.runIf(() => dbOk)('API', () => {
     const st = await call('GET', 'mp/status?ref=ref123');
     expect(st.body).toMatchObject({ status: 'approved', amount: 15000 });
     expect((await call('POST', 'mp/create', { ref: 'x', amount: 0 })).status).toBe(400);
+  });
+});
+
+// ------------------------------------------------------------------
+// Consumiciones / cortesías
+// ------------------------------------------------------------------
+describe.runIf(() => dbOk)('API cortesías', () => {
+  const comp = (item: string, qty = 1) => [{ label: '', components: [{ item, qty }] }];
+  const CATALOG = [
+    { id: 'fernet', name: 'Fernet', price: 10000, available: true, category: 'tragos', sort: 0, variants: [] },
+    { id: 'heineken', name: 'Cerveza Heineken', price: 8000, available: true, category: 'cervezas', sort: 1, variants: [] },
+    { id: 'agua', name: 'Agua', price: 4500, available: true, category: 'sinalcohol', sort: 2, variants: [] },
+    { id: 'agotada', name: 'Coca', price: 5000, available: false, category: 'sinalcohol', sort: 3, variants: [] },
+    { id: 'promo2', name: 'Promo 2x Schneider', price: 11000, available: true, category: 'promos', sort: 4, variants: comp('Cerveza Schneider', 2) },
+  ];
+  const order = (code: string, items: any[], ip = '1.1.1.1') =>
+    route(new Request('http://x/api/public/order', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify({ code, items }) })).then(
+      async (r) => ({ status: r.status, body: (await r.json()) as any })
+    );
+  const one = (productId = 'fernet') => [{ productId, qty: 1 }];
+  const mk = async (items: any[]) => (await call('POST', 'vouchers', { items })).body.created as any[];
+  const voucher = async (id: string) => (await call('GET', 'vouchers')).body.vouchers.find((v: any) => v.id === id);
+
+  beforeAll(async () => {
+    await call('POST', 'admin/reset', { confirm: 'BORRAR' });
+    await call('PUT', 'catalog', { products: CATALOG, event: { eventName: 'Voyant' } });
+  });
+
+  it('alta de códigos: manual (sin importar mayúsculas), automático con sufijo y duplicados', async () => {
+    const [m, a] = await mk([{ name: 'Mateo - DJ 02hs', quota: 2, code: 'mateo' }, { name: 'Franco', quota: 1 }]);
+    expect(m.code).toBe('MATEO');
+    expect(a.code).toMatch(/^FRANCO-[A-Z0-9]{2}$/);
+    expect((await call('POST', 'vouchers', { items: [{ name: 'Otro', code: 'Mateo' }] })).status).toBe(409);
+    expect((await call('POST', 'vouchers', { items: [{ name: 'x', code: 'a b' }] })).status).toBe(400);
+    const pub = await call('GET', 'public/voucher?c=mAtEo', undefined, null);
+    expect(pub.status).toBe(200);
+    expect(pub.body).toMatchObject({ name: 'Mateo - DJ 02hs', quota: 2, remaining: 2, enabled: true, globalRemaining: null });
+    // sólo carta individual disponible: ni promo ni agotada
+    expect(pub.body.productIds.sort()).toEqual(['agua', 'fernet', 'heineken']);
+    expect((await call('GET', 'public/voucher?c=NOEXISTE', undefined, null)).status).toBe(404);
+    // los endpoints de gestión piden clave
+    expect((await call('GET', 'vouchers', undefined, null)).status).toBe(401);
+    expect((await call('POST', 'vouchers', { items: [{ name: 'x' }] }, 'panel-key')).status).toBe(401);
+  });
+
+  it('tope global 3 con cupo 5: la 4ª queda bloqueada; cancelar devuelve el crédito', async () => {
+    const [v] = await mk([{ name: 'Tope', quota: 5, code: 'TOPE5' }]);
+    const base = (await call('GET', 'vouchers')).body.stats.used;
+    expect((await call('PUT', 'vouchers/config', { globalMax: base + 3 })).status).toBe(200);
+    const ok: any[] = [];
+    for (let i = 0; i < 3; i++) {
+      const r = await order('tope5', one());
+      expect(r.status).toBe(200);
+      ok.push(r.body);
+    }
+    expect(ok[0]).toMatchObject({ total: 0, courtesy: { name: 'Tope', quota: 5, remaining: 4 } });
+    expect(ok[2].courtesy.remaining).toBe(2);
+    const fourth = await order('TOPE5', one());
+    expect(fourth.status).toBe(409);
+    expect(fourth.body.error).toMatch(/límite de consumiciones del evento/);
+    expect((await call('GET', 'public/voucher?c=TOPE5', undefined, null)).body.globalRemaining).toBe(0);
+    // la barra lo ve como cortesía y lo cancela: vuelve el crédito al código y al tope
+    const listed = (await call('GET', 'orders')).body.orders.find((o: any) => o.id === ok[0].id);
+    expect(listed).toMatchObject({ total: 0, courtesy: { name: 'Tope', code: 'TOPE5' } });
+    await call('POST', 'orders/cancel', { id: ok[0].id });
+    await call('POST', 'orders/cancel', { id: ok[0].id }); // repetir no devuelve dos veces
+    expect((await voucher(v.id)).used).toBe(2);
+    expect((await call('GET', `public/order?id=${ok[0].id}`, undefined, null)).body.status).toBe('cancelled');
+    expect((await order('TOPE5', one())).status).toBe(200);
+    expect((await order('TOPE5', one())).status).toBe(409);
+    await call('PUT', 'vouchers/config', { globalMax: null });
+  });
+
+  it('dos celulares a la vez con el mismo código: nunca se pasa del cupo', async () => {
+    const [v] = await mk([{ name: 'Concurrente', quota: 5, code: 'CONC' }]);
+    const rs = await Promise.all(Array.from({ length: 12 }, (_, i) => order('CONC', one('agua'), `2.2.2.${i}`)));
+    expect(rs.filter((r) => r.status === 200)).toHaveLength(5);
+    expect(rs.filter((r) => r.status === 409)).toHaveLength(7);
+    expect((await voucher(v.id)).used).toBe(5);
+    expect((await call('GET', 'public/voucher?c=CONC', undefined, null)).body.remaining).toBe(0);
+    const again = await order('CONC', one('agua'));
+    expect(again.body.error).toMatch(/agotadas/);
+  });
+
+  it('un pedido de 2 con 1 de saldo se rechaza entero', async () => {
+    await mk([{ name: 'Uno', quota: 1, code: 'UNO1' }]);
+    const r = await order('UNO1', [{ productId: 'fernet', qty: 2 }]);
+    expect(r.status).toBe(409);
+    expect(r.body.error).toMatch(/queda 1/);
+    expect((await order('UNO1', one())).status).toBe(200);
+  });
+
+  it('respeta qué puede pedir, promos, agotados y stock de las cajas', async () => {
+    await mk([{ name: 'Sin alcohol', quota: 10, code: 'SINALC', allowedCategories: ['sinalcohol'] }]);
+    expect((await order('SINALC', one('fernet'))).body.error).toMatch(/no está incluido/);
+    expect((await order('SINALC', one('agotada'))).status).toBe(409);
+    expect((await order('SINALC', one('agua'))).status).toBe(200);
+    await mk([{ name: 'Promo no', quota: 10, code: 'PROMONO' }]);
+    expect((await order('PROMONO', one('promo2'))).body.error).toMatch(/no está incluido/);
+    // una caja informa que no quedan Heineken
+    await call('POST', 'sync', { device: { id: 'barra1', code: 'A', stock: { 'Cerveza Heineken': 0, Fernet: 30 } } });
+    const sinStock = await order('PROMONO', one('heineken'));
+    expect(sinStock.status).toBe(409);
+    expect(sinStock.body.error).toMatch(/stock/);
+    expect((await call('GET', 'public/voucher?c=PROMONO', undefined, null)).body.productIds).not.toContain('heineken');
+    // otra caja todavía tiene: se puede
+    await call('POST', 'sync', { device: { id: 'barra2', code: 'B', stock: { 'Cerveza Heineken': 3 } } });
+    expect((await order('PROMONO', one('heineken'))).status).toBe(200);
+  });
+
+  it('pausado (persona o evento) no canjea', async () => {
+    const [v] = await mk([{ name: 'Pausa', quota: 3, code: 'PAUSA' }]);
+    await call('POST', 'vouchers/update', { id: v.id, active: false });
+    expect((await order('PAUSA', one())).body.error).toMatch(/pausado/);
+    await call('POST', 'vouchers/update', { id: v.id, active: true });
+    await call('PUT', 'vouchers/config', { enabled: false });
+    expect((await order('PAUSA', one())).body.error).toMatch(/pausadas/);
+    await call('PUT', 'vouchers/config', { enabled: true });
+    expect((await order('PAUSA', one())).status).toBe(200);
+  });
+
+  it('+1 / -1: el cupo nunca baja de lo usado; sólo se borran códigos sin uso', async () => {
+    const [v] = await mk([{ name: 'Ajuste', quota: 1, code: 'AJUSTE' }]);
+    expect((await call('POST', 'vouchers/update', { id: v.id, quotaDelta: 1 })).body.voucher.quota).toBe(2);
+    await order('AJUSTE', [{ productId: 'agua', qty: 2 }]);
+    expect((await call('POST', 'vouchers/update', { id: v.id, quotaDelta: -1 })).status).toBe(409);
+    expect((await call('POST', 'vouchers/delete', { id: v.id })).status).toBe(409);
+    const [w] = await mk([{ name: 'Borrar', quota: 1 }]);
+    expect((await call('POST', 'vouchers/delete', { id: w.id })).status).toBe(200);
+  });
+
+  it('entrega en barra, anulación por sync devuelve el crédito una sola vez', async () => {
+    const [v] = await mk([{ name: 'DJ', quota: 2, code: 'DJ02' }]);
+    const o = (await order('DJ02', one())).body;
+    const listed = (await call('GET', 'orders')).body.orders.find((x: any) => x.id === o.id);
+    await call('POST', 'orders/claim', { id: o.id, device: 'A' });
+    expect((await call('POST', 'orders/take', { id: o.id, ticket: 'A-0010' })).status).toBe(200);
+    expect((await call('GET', `public/order?id=${o.id}`, undefined, null)).body).toMatchObject({ status: 'taken', total: 0, courtesy: { name: 'DJ', remaining: 1 } });
+    const csale = (extra: object = {}) =>
+      sale('cs1', 10, {
+        method: 'cortesia', total: 0,
+        items: [{ productId: 'fernet', name: 'Fernet', unitPrice: 0, listPrice: 10000, qty: 1, components: [{ item: 'Fernet', qty: 1 }] }],
+        courtesy: { source: 'pedir', name: 'DJ', redemptionId: listed.courtesy.redemptionId }, ...extra,
+      });
+    await call('POST', 'sync', { device: { id: 'dev1', code: 'A' }, sales: [csale()] });
+    let log = (await call('GET', 'vouchers/log')).body.log.find((r: any) => r.id === listed.courtesy.redemptionId);
+    expect(log).toMatchObject({ status: 'delivered', units: 1, listValue: 10000, name: 'DJ', orderCode: o.code });
+    expect((await voucher(v.id)).used).toBe(1);
+    const voided = csale({ voided: { at: 'x', by: 'y', reason: 'error' } });
+    await call('POST', 'sync', { device: { id: 'dev1', code: 'A' }, sales: [voided] });
+    await call('POST', 'sync', { device: { id: 'dev1', code: 'A' }, sales: [{ ...voided, printed: false }] });
+    expect((await voucher(v.id)).used).toBe(0);
+    log = (await call('GET', 'vouchers/log')).body.log.find((r: any) => r.id === listed.courtesy.redemptionId);
+    expect(log.status).toBe('refunded');
+    // una cortesía con plata se rechaza
+    const r = await call('POST', 'sync', { device: { id: 'dev1' }, sales: [sale('cs-mal', 11, { method: 'cortesia', total: 500 })] });
+    expect(r.body.rejected).toEqual(['cs-mal']);
+  });
+
+  it('mostrador: canje con código idempotente, devolución, y cortesía con PIN admin suma al contador', async () => {
+    const [v] = await mk([{ name: 'Staff', quota: 3, code: 'STAFF1' }]);
+    const before = (await call('GET', 'vouchers')).body.stats;
+    const r1 = await call('POST', 'vouchers/redeem', { id: 'red-1', code: 'staff1', items: one() });
+    expect(r1.status).toBe(200);
+    expect(r1.body).toMatchObject({ units: 1, listValue: 10000, voucher: { name: 'Staff', quota: 3, used: 1 } });
+    const r2 = await call('POST', 'vouchers/redeem', { id: 'red-1', code: 'staff1', items: one() }); // reintento
+    expect(r2.body.already).toBe(true);
+    expect((await voucher(v.id)).used).toBe(1);
+    expect((await call('POST', 'vouchers/refund', { id: 'red-1' })).body.refunded).toBe(true);
+    expect((await call('POST', 'vouchers/refund', { id: 'red-1' })).body.refunded).toBe(false);
+    expect((await voucher(v.id)).used).toBe(0);
+    expect((await call('POST', 'vouchers/redeem', { id: 'red-1', code: 'staff1', items: one() })).status).toBe(409);
+    // PIN admin (sin código, cargada offline): llega por sync
+    const adminSale = sale('adm1', 20, {
+      method: 'cortesia', total: 0,
+      items: [{ productId: 'agua', name: 'Agua', unitPrice: 0, listPrice: 4500, qty: 2, components: [{ item: 'Agua', qty: 1 }] }],
+      courtesy: { source: 'pos-admin', name: 'Sonidista', authorizedBy: 'Admin' },
+    });
+    await call('POST', 'sync', { device: { id: 'dev1', code: 'A' }, sales: [adminSale] });
+    await call('POST', 'sync', { device: { id: 'dev1', code: 'A' }, sales: [adminSale] });
+    const d = (await call('GET', 'data', undefined, 'panel-key')).body.courtesy;
+    expect(d.used).toBe(before.used + 2);
+    expect(d.listValue).toBe(before.listValue + 9000);
+    await call('POST', 'sync', { device: { id: 'dev1', code: 'A' }, sales: [{ ...adminSale, voided: { at: 'x', by: 'y', reason: 'z' } }] });
+    expect((await call('GET', 'data')).body.courtesy.used).toBe(before.used);
+  });
+
+  it('reset de la nube deja los códigos con el cupo entero', async () => {
+    await call('POST', 'admin/reset', { confirm: 'BORRAR' });
+    const g = (await call('GET', 'vouchers')).body;
+    expect(g.stats.used).toBe(0);
+    expect(g.vouchers.every((v: any) => v.used === 0)).toBe(true);
+    expect(g.vouchers.length).toBeGreaterThan(5);
   });
 });

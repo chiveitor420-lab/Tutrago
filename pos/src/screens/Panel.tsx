@@ -4,7 +4,15 @@ import { HourBars } from '../components/HourBars';
 import { api } from '../lib/cloud';
 import { dateTime, money, time } from '../lib/format';
 import { summarize } from '../lib/report';
-import { PAY_METHODS, ticketLabel, type Movement, type Sale, type Shift } from '../lib/types';
+import { methodShort, PAY_METHODS, ticketLabel, type Movement, type Sale, type Shift } from '../lib/types';
+
+interface CourtesyStats {
+  enabled: boolean;
+  globalMax: number | null;
+  used: number;
+  delivered: number;
+  listValue: number;
+}
 
 const LS = 'tt-panel';
 
@@ -26,6 +34,7 @@ export function Panel() {
   const [updated, setUpdated] = useState<string>();
   const since = useRef<string | undefined>(undefined);
   const [onlyOpen, setOnlyOpen] = useState(false);
+  const [courtesy, setCourtesy] = useState<CourtesyStats | null>(null);
 
   useEffect(() => {
     if (!authed) return;
@@ -34,12 +43,13 @@ export function Panel() {
       try {
         // pide de a páginas hasta ponerse al día
         for (let page = 0; page < 50; page++) {
-          const r = await api<{ now: string; more?: boolean; sales: Sale[]; movements: Movement[]; shifts: Shift[]; devices: any[] }>(
+          const r = await api<{ now: string; more?: boolean; sales: Sale[]; movements: Movement[]; shifts: Shift[]; devices: any[]; courtesy?: CourtesyStats }>(
             cfg,
             `data${since.current ? `?since=${encodeURIComponent(since.current)}` : ''}`
           );
           if (stop) return;
           since.current = r.now;
+          if (r.courtesy) setCourtesy(r.courtesy);
           setData((d) => {
             const sales = new Map(d.sales);
             const movements = new Map(d.movements);
@@ -143,6 +153,24 @@ export function Panel() {
         <Stat label="Efectivo esperado en cajas" value={money(sum.expected.efectivo)} sub={`ingresos ${money(sum.ingresos)} · egresos ${money(sum.egresos)}`} />
         <Stat label="Anuladas" value={String(sum.voidedCount)} sub={money(sum.voidedAmount)} tone={sum.voidedCount ? 'warn' : ''} />
       </div>
+      {courtesy && (courtesy.used > 0 || courtesy.globalMax !== null || sum.courtesy.units > 0) && (
+        <div className="card courtesy-card" data-testid="panel-courtesy">
+          <div className="courtesy-row">
+            <b>
+              Cortesías: {courtesy.used} / {courtesy.globalMax ?? 'sin tope'}
+            </b>
+            <span className="muted">
+              valor carta {money(courtesy.listValue)} · entregadas {courtesy.delivered} · no suman a la recaudación
+              {!courtesy.enabled && ' · PAUSADAS'}
+            </span>
+          </div>
+          {courtesy.globalMax !== null && (
+            <div className="meter">
+              <span style={{ width: `${Math.min(100, (courtesy.used / Math.max(1, courtesy.globalMax)) * 100)}%` }} />
+            </div>
+          )}
+        </div>
+      )}
       <div className="card">
         <h3>Ventas por hora</h3>
         <HourBars data={sum.byHour} />
@@ -210,7 +238,7 @@ export function Panel() {
                   <tr key={s.id} className={s.voided ? 'muted' : ''}>
                     <td>#{ticketLabel(s)}</td>
                     <td>{time(s.createdAt)}</td>
-                    <td>{PAY_METHODS.find((m) => m.id === s.method)?.short}</td>
+                    <td>{methodShort(s.method)}</td>
                     <td className="num">{s.voided ? 'ANULADA' : money(s.total)}</td>
                   </tr>
                 ))}

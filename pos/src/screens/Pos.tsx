@@ -1,11 +1,12 @@
-import { Ban, Banknote, Check, CreditCard, Minus, Plus, QrCode, Smartphone } from 'lucide-react';
+import { Ban, Banknote, Check, CreditCard, Gift, Minus, Plus, QrCode, Smartphone } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal } from '../components/ui';
 import { money } from '../lib/format';
 import { cartLineKey, createSale, productAvailability, resolveCart, saveProduct, type CartLine } from '../lib/store';
 import { api, type QrOrder } from '../lib/cloud';
-import { CashModal, flushTakes, loadMpPending, MpModal, QrOrdersModal, queueTake, useQrOrders } from './PosModals';
-import { CATEGORIES, PAY_METHODS, ticketLabel, type Category, type PayMethod, type Product, type Sale } from '../lib/types';
+import { CashModal, CourtesyModal, flushTakes, loadMpPending, MpModal, QrOrdersModal, queueTake, useQrOrders } from './PosModals';
+import { uid } from '../lib/db';
+import { CATEGORIES, methodLabel, PAY_METHODS, ticketLabel, type Category, type Courtesy, type PayMethod, type Product, type Sale, type SaleMethod } from '../lib/types';
 
 const QR_KEY = 'tt-cart-qr';
 import { useApp } from '../state';
@@ -24,7 +25,7 @@ function loadCart(): CartLine[] {
 export function Pos() {
   const { shift, products, user, settings, reload, printSale, toast, feedback, publishCatalog, afterSale, remaining, stock } = useApp();
   // si quedó un cobro MP abierto (recarga, corte), se retoma al volver
-  const [modal, setModal] = useState<null | 'cash' | 'mp' | 'qr'>(() => (loadMpPending() && loadCart().length ? 'mp' : null));
+  const [modal, setModal] = useState<null | 'cash' | 'mp' | 'qr' | 'courtesy'>(() => (loadMpPending() && loadCart().length ? 'mp' : null));
   const [qrOrder, setQrOrder] = useState<QrOrder | null>(() => {
     try {
       return JSON.parse(localStorage.getItem(QR_KEY) ?? 'null');
@@ -47,7 +48,10 @@ export function Pos() {
   useEffect(() => localStorage.setItem(CART_KEY, JSON.stringify(cart)), [cart]);
 
   const items = useMemo(() => resolveCart(cart, products), [cart, products]);
-  const total = items.reduce((a, i) => a + i.unitPrice * i.qty, 0);
+  /** Pedido de cortesía cargado desde el celular: $0, no se puede editar ni cobrar. */
+  const freeOrder = qrOrder?.courtesy ? qrOrder : null;
+  const listTotal = items.reduce((a, i) => a + i.unitPrice * i.qty, 0);
+  const total = freeOrder ? 0 : listTotal;
   const count = items.reduce((a, i) => a + i.qty, 0);
   const qtyByProduct = useMemo(() => {
     const m = new Map<string, number>();
@@ -72,6 +76,10 @@ export function Pos() {
       toast({ kind: p.available ? 'info' : 'ok', text: `${p.name}: ${p.available ? 'AGOTADO' : 'disponible otra vez'}` });
       return;
     }
+    if (freeOrder) {
+      feedback(false);
+      return toast({ kind: 'info', text: `Es una cortesía de ${freeOrder.courtesy!.name}: no se pueden sumar productos. Vaciá para volver a vender.` });
+    }
     if (!p.available) return feedback(false);
     if (productAvailability(p, remaining) <= 0) toast({ kind: 'info', text: `Ojo: según el stock no queda ${p.name}. Revisá en Stock.` });
     if (p.variants.length > 1) return setPicker(p);
@@ -79,9 +87,10 @@ export function Pos() {
   };
 
   const commit = useCallback(
-    async (method: PayMethod, extra: { mpPaymentId?: string; cashGiven?: number } = {}) => {
+    async (method: SaleMethod, extra: { mpPaymentId?: string; cashGiven?: number; courtesy?: Courtesy } = {}): Promise<Sale | undefined> => {
       if (!shift || !user || payingRef.current) return;
-      if (!items.length) return feedback(false);
+      if (!items.length) return void feedback(false);
+      if (qrOrder?.courtesy && method !== 'cortesia') return void feedback(false);
       payingRef.current = true;
       setPaying(true);
       setModal(null);
@@ -105,6 +114,7 @@ export function Pos() {
         await reload();
         if (settings.autoPrint) printSale(sale);
         afterSale();
+        return sale;
       } catch (e: any) {
         feedback(false);
         toast({ kind: 'error', text: `No se guardó la venta: ${e.message}` });
@@ -120,12 +130,52 @@ export function Pos() {
   const pay = useCallback(
     (method: PayMethod) => {
       if (!items.length || payingRef.current) return feedback(false);
+      if (qrOrder?.courtesy) return feedback(false); // las cortesías no se cobran
       if (method === 'efectivo' && settings.cashChange) return setModal('cash');
       if (method === 'mp' && cloudOn && settings.mpEnabled) return setModal('mp');
       commit(method);
     },
-    [items, settings.cashChange, settings.mpEnabled, cloudOn, commit, feedback]
+    [items, qrOrder, settings.cashChange, settings.mpEnabled, cloudOn, commit, feedback]
   );
+
+  /** Si según el stock de esta caja no alcanza, se pregunta antes de entregar una cortesía. */
+  const stockOk = () => {
+    const short = cart.map((l) => products.find((p) => p.id === l.productId)).filter((p) => p && productAvailability(p, remaining) <= 0) as Product[];
+    return !short.length || confirm(`Según el stock no queda ${short.map((p) => p.name).join(', ')}. ¿Entregar la cortesía igual?`);
+  };
+
+  /** Pedido de cortesía del celular: se entrega sin cobrar (el crédito ya se descontó al pedir). */
+  const deliverFree = () => {
+    const c = qrOrder?.courtesy;
+    if (!c || !stockOk()) return;
+    commit('cortesia', { courtesy: { source: 'pedir', name: c.name, code: c.code, voucherId: c.voucherId, redemptionId: c.redemptionId } });
+  };
+
+  /** Cortesía en el mostrador con el código de la persona: se descuenta en la nube y recién ahí se registra. */
+  const courtesyByCode = async (code: string) => {
+    if (!stockOk()) return;
+    const id = 'pos-' + uid();
+    let r: { redemptionId: string; voucher: { id: string; name: string; code: string; quota: number; used: number } };
+    try {
+      r = await api(settings, 'vouchers/redeem', { method: 'POST', json: { id, code, items: cart.map((l) => ({ productId: l.productId, qty: l.qty, variantLabel: l.variantLabel })) } });
+    } catch (e: any) {
+      // si se cortó la red no sabemos si se descontó: se devuelve por las dudas
+      if (!e.status) api(settings, 'vouchers/refund', { method: 'POST', json: { id } }).catch(() => {});
+      throw e;
+    }
+    const sale = await commit('cortesia', { courtesy: { source: 'pos-codigo', name: r.voucher.name, code: r.voucher.code, voucherId: r.voucher.id, redemptionId: r.redemptionId } });
+    if (!sale) {
+      api(settings, 'vouchers/refund', { method: 'POST', json: { id } }).catch(() => {});
+      return;
+    }
+    const left = r.voucher.quota - r.voucher.used;
+    toast({ kind: 'ok', text: `Cortesía para ${r.voucher.name}: le ${left === 1 ? 'queda 1' : `quedan ${left}`}` });
+  };
+
+  const courtesyByAdmin = async (name: string, admin: string) => {
+    if (!stockOk()) return;
+    await commit('cortesia', { courtesy: { source: 'pos-admin', name, authorizedBy: admin } });
+  };
 
   const loadQrOrder = async (o: QrOrder) => {
     const missing = o.items.filter((i) => !products.some((p) => p.id === i.productId && p.available));
@@ -141,7 +191,7 @@ export function Pos() {
     if (qrOrder && qrOrder.id !== o.id) api(settings, 'orders/release', { method: 'POST', json: { id: qrOrder.id } }).catch(() => {});
     const lines = o.items.map((i) => ({ key: cartLineKey(i.productId, i.variantLabel), productId: i.productId, qty: i.qty, variantLabel: i.variantLabel }));
     const localTotal = resolveCart(lines, products).reduce((a, i) => a + i.unitPrice * i.qty, 0);
-    if (localTotal !== o.total)
+    if (!o.courtesy && localTotal !== o.total)
       toast({ kind: 'info', sticky: true, text: `Ojo: el cliente vio ${money(o.total)} y en esta caja da ${money(localTotal)} (precios distintos). Cobrá lo que corresponda y publicá la carta.` });
     setCart(lines);
     setQrOrder(o);
@@ -245,6 +295,11 @@ export function Pos() {
           <h2>
             Pedido {count > 0 && <span className="muted">· {count} u.</span>}
             {qrOrder && <span className="tag qr-tag">QR {qrOrder.code}</span>}
+            {freeOrder && (
+              <span className="tag courtesy-tag" data-testid="cart-courtesy">
+                CORTESÍA · {freeOrder.courtesy!.name}
+              </span>
+            )}
           </h2>
           {cart.length > 0 && (
             <button className="btn ghost small" onClick={() => setCart([])} data-testid="cart-clear">
@@ -263,24 +318,41 @@ export function Pos() {
                   <b>{it.name}</b>
                   {it.variantLabel && <small>{it.variantLabel}</small>}
                 </div>
-                <div className="cl-qty">
-                  <button className="btn qty" onClick={() => add(l.productId, l.variantLabel, -1)} aria-label="Restar">
-                    <Minus className="ic" size={16} />
-                  </button>
-                  <span>{l.qty}</span>
-                  <button className="btn qty" onClick={() => add(l.productId, l.variantLabel, 1)} aria-label="Sumar">
-                    <Plus className="ic" size={16} />
-                  </button>
-                </div>
-                <div className="cl-sub">{money(it.unitPrice * it.qty)}</div>
+                {freeOrder ? (
+                  <div className="cl-qty">
+                    <span>{l.qty}</span>
+                  </div>
+                ) : (
+                  <div className="cl-qty">
+                    <button className="btn qty" onClick={() => add(l.productId, l.variantLabel, -1)} aria-label="Restar">
+                      <Minus className="ic" size={16} />
+                    </button>
+                    <span>{l.qty}</span>
+                    <button className="btn qty" onClick={() => add(l.productId, l.variantLabel, 1)} aria-label="Sumar">
+                      <Plus className="ic" size={16} />
+                    </button>
+                  </div>
+                )}
+                <div className="cl-sub">{money(freeOrder ? 0 : it.unitPrice * it.qty)}</div>
               </div>
             );
           })}
         </div>
         <div className="cart-total">
-          <span>TOTAL</span>
+          <span>TOTAL{freeOrder && <small className="muted"> · valor carta {money(listTotal)}</small>}</span>
           <b data-testid="cart-total">{money(total)}</b>
         </div>
+        {freeOrder ? (
+          <div className="pay-buttons">
+            <button className="btn pay pay-cortesia" disabled={!items.length || paying} onClick={deliverFree} data-testid="deliver-courtesy">
+              <PayIcon method="cortesia" />
+              <span>
+                <span className="pay-label">Entregar cortesía ($0)</span>
+                <span className="pay-hint">imprime la comanda · no se cobra</span>
+              </span>
+            </button>
+          </div>
+        ) : (
         <div className="pay-buttons">
           {PAY_METHODS.map((m, i) => (
             <button
@@ -298,7 +370,14 @@ export function Pos() {
               <kbd className="pay-key">F{i + 1}</kbd>
             </button>
           ))}
+          {!qrOrder && (
+            <button className="btn courtesy-btn" disabled={!items.length || paying} onClick={() => setModal('courtesy')} data-testid="pay-cortesia">
+              <Gift className="ic" size={16} />
+              Cortesía ($0)
+            </button>
+          )}
         </div>
+        )}
       </aside>
 
       {picker && (
@@ -324,6 +403,20 @@ export function Pos() {
       {modal === 'cash' && <CashModal total={total} onClose={() => setModal(null)} onConfirm={(given) => commit('efectivo', { cashGiven: given })} />}
       {modal === 'mp' && (
         <MpModal total={total} onClose={() => setModal(null)} onPaid={(id) => commit('mp', { mpPaymentId: id })} onManual={() => commit('mp')} />
+      )}
+      {modal === 'courtesy' && (
+        <CourtesyModal
+          items={items}
+          cloudOn={cloudOn}
+          onClose={() => setModal(null)}
+          onCode={async (code) => {
+            await courtesyByCode(code);
+          }}
+          onAdmin={(name, admin) => {
+            setModal(null);
+            courtesyByAdmin(name, admin);
+          }}
+        />
       )}
       {modal === 'qr' && (
         <QrOrdersModal
@@ -351,7 +444,7 @@ export function Pos() {
           <div className="flash-total">{money(flash.total)}</div>
           <div className="flash-method">
             <PayIcon method={flash.method} size={18} />
-            {PAY_METHODS.find((p) => p.id === flash.method)?.label} · Cobrado
+            {flash.method === 'cortesia' ? `Cortesía · ${flash.courtesy?.name ?? ''} · Entregar` : `${methodLabel(flash.method)} · Cobrado`}
           </div>
           {flash.cashGiven !== undefined && flash.cashGiven > flash.total && (
             <div className="flash-change" data-testid="flash-change">VUELTO {money(flash.cashGiven - flash.total)}</div>
@@ -362,8 +455,8 @@ export function Pos() {
   );
 }
 
-function PayIcon({ method, size = 22 }: { method: PayMethod; size?: number }) {
-  const I = method === 'efectivo' ? Banknote : method === 'mp' ? QrCode : CreditCard;
+function PayIcon({ method, size = 22 }: { method: SaleMethod; size?: number }) {
+  const I = method === 'cortesia' ? Gift : method === 'efectivo' ? Banknote : method === 'mp' ? QrCode : CreditCard;
   return <I className="ic" size={size} strokeWidth={1.75} />;
 }
 

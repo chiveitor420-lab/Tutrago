@@ -1,6 +1,6 @@
 import { dateTime } from './format';
 import type { ShiftSummary } from './report';
-import { PAY_METHODS, ticketLabel, type Movement, type Sale, type Shift } from './types';
+import { methodLabel, ticketLabel, type Movement, type Sale, type Shift } from './types';
 
 const csvCell = (v: unknown) => {
   const s = v === undefined || v === null ? '' : String(v);
@@ -9,11 +9,11 @@ const csvCell = (v: unknown) => {
 // Excel en es-AR usa ";" como separador
 const csv = (rows: unknown[][]) => '\ufeff' + rows.map((r) => r.map(csvCell).join(';')).join('\r\n');
 
-const method = (m: string) => PAY_METHODS.find((p) => p.id === m)?.label ?? m;
+const method = methodLabel;
 
 export function salesCsv(sales: Sale[]): string {
   const rows: unknown[][] = [
-    ['ticket', 'fecha', 'cajero', 'medio_pago', 'producto', 'variante', 'cantidad', 'precio_unit', 'subtotal', 'total_ticket', 'anulada', 'motivo_anulacion'],
+    ['ticket', 'fecha', 'cajero', 'medio_pago', 'producto', 'variante', 'cantidad', 'precio_unit', 'subtotal', 'total_ticket', 'anulada', 'motivo_anulacion', 'cortesia_para', 'precio_carta'],
   ];
   for (const s of sales)
     for (const it of s.items)
@@ -30,6 +30,8 @@ export function salesCsv(sales: Sale[]): string {
         s.total,
         s.voided ? 'SI' : 'NO',
         s.voided?.reason ?? '',
+        s.courtesy?.name ?? '',
+        it.listPrice ?? '',
       ]);
   return csv(rows);
 }
@@ -45,6 +47,7 @@ export function summaryCsv(shift: Shift, sum: ShiftSummary, movements: Movement[
     ['ventas', 'Posnet/Tarjeta', sum.byMethod.tarjeta.count, sum.byMethod.tarjeta.amount],
     ['ventas', 'TOTAL', sum.salesCount, sum.totalSales],
     ['ventas', 'Anuladas', sum.voidedCount, sum.voidedAmount],
+    ['cortesias', 'Cortesías entregadas (unidades / valor carta, no suman a caja)', sum.courtesy.units, sum.courtesy.listValue],
     ...movements.map((m) => ['movimiento', `${m.type}: ${m.reason}`, '', m.type === 'egreso' ? -m.amount : m.amount]),
     ['esperado', 'Efectivo', '', sum.expected.efectivo],
     ['esperado', 'Mercado Pago QR', '', sum.expected.mp],
@@ -58,6 +61,8 @@ export function summaryCsv(shift: Shift, sum: ShiftSummary, movements: Movement[
   for (const h of sum.byHour) rows.push(['por_hora', h.label, h.count, h.amount]);
   rows.push(['ventas', 'Ticket promedio', '', sum.avgTicket]);
   for (const p of sum.byProduct) rows.push(['producto', p.variantLabel ? `${p.name} (${p.variantLabel})` : p.name, p.qty, p.amount]);
+  for (const p of sum.courtesy.byProduct) rows.push(['cortesia_producto', p.variantLabel ? `${p.name} (${p.variantLabel})` : p.name, p.qty, p.amount]);
+  for (const p of sum.courtesy.byPerson) rows.push(['cortesia_persona', p.name, p.units, p.listValue]);
   for (const i of sum.byItem) rows.push(['stock_unidades', i.item, i.qty, '']);
   return csv(rows);
 }

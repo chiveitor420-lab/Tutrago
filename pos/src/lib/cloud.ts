@@ -3,7 +3,7 @@
  * si no hay red, las ventas se acumulan marcadas "dirty" y se suben cuando vuelve.
  */
 import { kvGet, kvSet, uid } from './db';
-import { clearDirty, collectDirty, getCatalogVersion, loadAllProducts, replaceProducts, setCatalogVersion } from './store';
+import { clearDirty, collectDirty, getCatalogVersion, loadAllProducts, loadAllSales, loadStock, replaceProducts, setCatalogVersion, stockRemaining } from './store';
 import type { Product, Settings } from './types';
 
 export class ApiError extends Error {
@@ -59,6 +59,8 @@ const BATCH = 400;
 export async function syncNow(s: Settings): Promise<SyncResult> {
   const id = await deviceId();
   const dirty = await collectDirty();
+  // unidades que le quedan a esta caja (sólo lo que se controla en Stock): /pedir no ofrece cortesías sin stock
+  const stock = stockRemaining(await loadStock(), await loadAllSales());
   let sent = 0;
   // turnos primero, después movimientos y ventas, en lotes
   const queue = [
@@ -70,7 +72,7 @@ export async function syncNow(s: Settings): Promise<SyncResult> {
     const chunk = queue.slice(i, i + BATCH);
     const batch = { sales: [] as any[], movements: [] as any[], shifts: [] as any[] };
     for (const [k, row] of chunk) batch[k].push(row);
-    const r = await api<{ rejected?: string[] }>(s, 'sync', { method: 'POST', json: { device: { id, name: s.deviceName, code: s.deviceCode }, ...batch } });
+    const r = await api<{ rejected?: string[] }>(s, 'sync', { method: 'POST', json: { device: { id, name: s.deviceName, code: s.deviceCode, stock }, ...batch } });
     const bad = new Set(r.rejected ?? []);
     await clearDirty({
       sales: batch.sales.filter((x) => !bad.has(x.id)),
@@ -79,6 +81,7 @@ export async function syncNow(s: Settings): Promise<SyncResult> {
     });
     sent += chunk.length;
   }
+  if (!queue.length) await api(s, 'sync', { method: 'POST', json: { device: { id, name: s.deviceName, code: s.deviceCode, stock } } });
   const remaining = await collectDirty();
   // si un cambio de carta (precio, agotado) no se pudo publicar, se publica antes de bajar nada
   if (await kvGet<boolean>('catalogDirty')) {
@@ -116,5 +119,7 @@ export interface QrOrder {
   code: string;
   total: number;
   createdAt: string;
-  items: { productId: string; name: string; qty: number; unitPrice: number; variantLabel?: string }[];
+  items: { productId: string; name: string; qty: number; unitPrice: number; listPrice?: number; variantLabel?: string }[];
+  /** Pedido de consumición / cortesía ($0). */
+  courtesy?: { name: string; code?: string; voucherId?: string; redemptionId?: string };
 }

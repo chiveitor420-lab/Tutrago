@@ -2,6 +2,9 @@ export type Role = 'admin' | 'cajero';
 export type PayMethod = 'efectivo' | 'mp' | 'tarjeta';
 export type Category = 'tragos' | 'cervezas' | 'sinalcohol' | 'promos';
 
+/** Medio con el que se registra una venta: los de cobro + cortesía ($0, no suma a caja). */
+export type SaleMethod = PayMethod | 'cortesia';
+
 export const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'tragos', label: 'Tragos' },
   { id: 'cervezas', label: 'Cervezas' },
@@ -14,6 +17,15 @@ export const PAY_METHODS: { id: PayMethod; label: string; short: string }[] = [
   { id: 'mp', label: 'Mercado Pago QR', short: 'MP QR' },
   { id: 'tarjeta', label: 'Posnet / Tarjeta', short: 'POSNET' },
 ];
+
+export function methodLabel(m: string): string {
+  if (m === 'cortesia') return 'Cortesía';
+  return PAY_METHODS.find((p) => p.id === m)?.label ?? m;
+}
+export function methodShort(m: string): string {
+  if (m === 'cortesia') return 'CORTESIA';
+  return PAY_METHODS.find((p) => p.id === m)?.short ?? m;
+}
 
 export interface User {
   id: string;
@@ -54,6 +66,20 @@ export interface SaleItem {
   qty: number;
   variantLabel?: string;
   components: Component[]; // por unidad
+  /** Cortesías: precio de carta (unitPrice queda en 0). */
+  listPrice?: number;
+}
+
+/** Datos de una consumición / cortesía entregada. */
+export interface Courtesy {
+  name: string;
+  source: 'pedir' | 'pos-codigo' | 'pos-admin';
+  code?: string;
+  voucherId?: string;
+  /** Canje registrado en la nube (si se anula la venta, el crédito vuelve al sincronizar). */
+  redemptionId?: string;
+  /** Admin que autorizó una cortesía sin código. */
+  authorizedBy?: string;
 }
 
 export interface Sale {
@@ -74,7 +100,8 @@ export interface Sale {
   operator: string;
   items: SaleItem[];
   total: number;
-  method: PayMethod;
+  method: SaleMethod;
+  courtesy?: Courtesy;
   printed: boolean;
   voided?: { at: string; by: string; reason: string };
 }

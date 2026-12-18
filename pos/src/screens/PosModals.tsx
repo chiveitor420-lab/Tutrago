@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { Modal } from '../components/ui';
+import { Gift } from 'lucide-react';
+import { Modal, PinPad } from '../components/ui';
+import type { SaleItem } from '../lib/types';
 import { api, type QrOrder } from '../lib/cloud';
 import { uid } from '../lib/db';
 import { money, time } from '../lib/format';
@@ -248,9 +250,14 @@ export function QrOrdersModal({
       {!list.length && <p className="muted">No hay pedidos pendientes.</p>}
       <div className="qr-orders">
         {list.map((o) => (
-          <div key={o.id} className="qr-order" data-testid={`qr-order-${o.code}`}>
+          <div key={o.id} className={`qr-order ${o.courtesy ? 'courtesy' : ''}`} data-testid={`qr-order-${o.code}`}>
             <div className="qr-code">{o.code}</div>
             <div className="qr-items">
+              {o.courtesy && (
+                <span className="tag courtesy-tag" data-testid={`qr-courtesy-${o.code}`}>
+                  <Gift className="ic" size={13} /> CORTESÍA · {o.courtesy.name}
+                </span>
+              )}
               {o.items.map((i, k) => (
                 <div key={k}>
                   {i.qty}x {i.name}
@@ -262,9 +269,12 @@ export function QrOrdersModal({
             <div className="qr-right">
               <b>{money(o.total)}</b>
               <button className="btn primary" onClick={() => onLoad(o)} data-testid={`qr-load-${o.code}`}>
-                Cargar y cobrar
+                {o.courtesy ? 'Cargar y entregar' : 'Cargar y cobrar'}
               </button>
-              <button className="btn small danger" onClick={() => confirm(`¿Cancelar pedido ${o.code}?`) && onCancel(o)}>
+              <button
+                className="btn small danger"
+                onClick={() => confirm(o.courtesy ? `¿Cancelar la cortesía ${o.code}? Se le devuelve el crédito a ${o.courtesy.name}.` : `¿Cancelar pedido ${o.code}?`) && onCancel(o)}
+              >
                 Cancelar
               </button>
             </div>
@@ -293,4 +303,109 @@ export async function flushTakes(s: Parameters<typeof api>[0]) {
     }
   }
   localStorage.setItem(TAKES_KEY, JSON.stringify(left));
+}
+
+/**
+ * Cortesía cargada en el mostrador (plan B, la persona vino sin celular):
+ *  - con su código: se valida y descuenta en la nube (necesita conexión).
+ *  - sin código: un admin la autoriza con su PIN (anda sin Internet; suma al contador al sincronizar).
+ */
+export function CourtesyModal({
+  items,
+  cloudOn,
+  onCode,
+  onAdmin,
+  onClose,
+}: {
+  items: SaleItem[];
+  cloudOn: boolean;
+  onCode: (code: string) => Promise<void>;
+  onAdmin: (name: string, adminName: string) => void;
+  onClose: () => void;
+}) {
+  const { users } = useApp();
+  const [mode, setMode] = useState<'code' | 'admin'>(cloudOn ? 'code' : 'admin');
+  const [code, setCode] = useState('');
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string>();
+  const [pinErr, setPinErr] = useState<string>();
+  const units = items.reduce((a, i) => a + i.qty, 0);
+  const list = items.reduce((a, i) => a + i.unitPrice * i.qty, 0);
+
+  const submitCode = async () => {
+    if (!code.trim() || busy) return;
+    setBusy(true);
+    setErr(undefined);
+    try {
+      await onCode(code.trim());
+    } catch (e: any) {
+      setErr(e.status ? e.message : `${e.message}. Sin conexión: usá "Autorizar con PIN admin".`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title={`Cortesía ($0) · ${units} ${units === 1 ? 'unidad' : 'unidades'}`} onClose={onClose}>
+      <div className="courtesy-modal" data-testid="courtesy-modal">
+        <p className="small">
+          {items.map((i) => `${i.qty}x ${i.name}${i.variantLabel ? ` (${i.variantLabel})` : ''}`).join(', ')}{' '}
+          <span className="muted">· valor carta {money(list)}</span>
+        </p>
+        <p className="muted small">No suma a Efectivo, MP ni Posnet. Descuenta stock e imprime la comanda.</p>
+        <div className="seg">
+          <button className={`btn ${mode === 'code' ? 'active' : ''}`} disabled={!cloudOn} onClick={() => setMode('code')} data-testid="courtesy-mode-code">
+            Con código
+          </button>
+          <button className={`btn ${mode === 'admin' ? 'active' : ''}`} onClick={() => setMode('admin')} data-testid="courtesy-mode-admin">
+            Autorizar con PIN admin
+          </button>
+        </div>
+        {!cloudOn && <div className="banner">Los códigos necesitan la nube activada. Sin nube, sólo con PIN de admin.</div>}
+        {mode === 'code' ? (
+          <>
+            <label className="field">
+              <span>Código de la persona</span>
+              <input
+                autoFocus
+                value={code}
+                onChange={(e) => setCode(e.target.value.toUpperCase())}
+                onKeyDown={(e) => e.key === 'Enter' && submitCode()}
+                placeholder="Ej: MATEO-7K"
+                autoCapitalize="characters"
+                data-testid="courtesy-code"
+              />
+            </label>
+            {err && <div className="banner warn" data-testid="courtesy-error">{err}</div>}
+            <button className="btn pay pay-cortesia huge" disabled={!code.trim() || busy} onClick={submitCode} data-testid="courtesy-code-ok">
+              {busy ? 'Validando…' : 'Validar y entregar ($0)'}
+            </button>
+          </>
+        ) : (
+          <>
+            <label className="field">
+              <span>Para quién</span>
+              <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Ej: Sonidista, DJ invitado" data-testid="courtesy-name" />
+            </label>
+            {name.trim() ? (
+              <>
+                <p>PIN de un administrador para autorizar:</p>
+                <PinPad
+                  error={pinErr}
+                  onSubmit={(pin) => {
+                    const admin = users.find((u) => u.role === 'admin' && u.pin === pin);
+                    if (admin) onAdmin(name.trim(), admin.name);
+                    else setPinErr('PIN incorrecto ' + Date.now().toString().slice(-2));
+                  }}
+                />
+              </>
+            ) : (
+              <p className="muted">Escribí el nombre y después el PIN.</p>
+            )}
+          </>
+        )}
+      </div>
+    </Modal>
+  );
 }

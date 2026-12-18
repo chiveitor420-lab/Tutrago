@@ -20,7 +20,7 @@ export default defineConfig({
     {
       // API local contra el Postgres de pruebas (docker: tutrago-pos-testdb en :54329), MP simulado
       command:
-        'docker exec tutrago-pos-testdb psql -q -U postgres -d tt -c "drop table if exists tt_sales, tt_movements, tt_shifts, tt_devices, tt_kv, tt_qr_orders" && npx tsx server/dev-api.ts',
+        'docker exec tutrago-pos-testdb psql -q -U postgres -d tt -c "drop table if exists tt_sales, tt_movements, tt_shifts, tt_devices, tt_kv, tt_qr_orders, tt_courtesy_config, tt_vouchers, tt_voucher_redemptions, tt_voucher_fails" && npx tsx server/dev-api.ts',
       url: 'http://localhost:8787/api/health',
       reuseExistingServer: false,
       env: { DATABASE_URL: 'postgres://postgres:tt@localhost:54329/tt', POS_API_KEY: 'e2e-key', MP_MOCK: '1', API_PORT: '8787' },

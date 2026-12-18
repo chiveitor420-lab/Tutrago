@@ -7,7 +7,7 @@ import { pushCatalog, syncNow } from './lib/cloud';
 import { download, stamp } from './lib/export';
 import type { Movement, Product, Sale, Settings, Shift, StockEntry, User } from './lib/types';
 
-export type View = 'pos' | 'caja' | 'stock' | 'carta' | 'ajustes';
+export type View = 'pos' | 'caja' | 'stock' | 'carta' | 'cortesias' | 'ajustes';
 
 export interface CloudStatus {
   state: 'off' | 'ok' | 'syncing' | 'error';

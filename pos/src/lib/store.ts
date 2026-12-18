@@ -4,8 +4,8 @@ import {
   DEFAULT_SETTINGS,
   type Counted,
   type Movement,
-  type PayMethod,
   type Product,
+  type SaleMethod,
   type Sale,
   type SaleItem,
   type Settings,
@@ -144,12 +144,17 @@ export function resolveCart(cart: CartLine[], products: Product[]): SaleItem[] {
 export async function createSale(
   shiftId: string,
   items: SaleItem[],
-  method: PayMethod,
+  method: SaleMethod,
   user: User,
   operator: string,
-  extra: Pick<Sale, 'device' | 'mpPaymentId' | 'qrOrderId' | 'cashGiven'> = {}
+  extra: Pick<Sale, 'device' | 'mpPaymentId' | 'qrOrderId' | 'cashGiven' | 'courtesy'> = {}
 ): Promise<Sale> {
   if (!items.length) throw new Error('El pedido está vacío');
+  if (method === 'cortesia') {
+    if (!extra.courtesy?.name) throw new Error('Falta a quién se le da la cortesía');
+    items = courtesyItems(items);
+    extra = { ...extra, cashGiven: undefined, mpPaymentId: undefined };
+  } else if (extra.courtesy) throw new Error('Una cortesía no lleva medio de pago');
   return tx(['sales', 'kv', 'shifts'], 'readwrite', async (t) => {
     const shift = (await reqP(t.objectStore('shifts').get(shiftId))) as Shift | undefined;
     if (!shift || shift.status !== 'open') throw new Error('No hay caja abierta');
@@ -174,6 +179,11 @@ export async function createSale(
     t.objectStore('sales').add(sale);
     return sale;
   });
+}
+
+/** Ítems de cortesía: $0, con el precio de carta guardado aparte (para el valor equivalente). */
+export function courtesyItems(items: SaleItem[]): SaleItem[] {
+  return items.map((i) => ({ ...i, listPrice: i.listPrice ?? i.unitPrice, unitPrice: 0 }));
 }
 
 export async function markPrinted(saleId: string, printed: boolean): Promise<void> {

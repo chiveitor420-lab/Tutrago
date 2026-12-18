@@ -25,6 +25,8 @@ export interface ShiftSummary {
   /** Ventas por hora (hora local), en orden cronológico: la noche cruza las 00. */
   byHour: { key: string; label: string; count: number; amount: number }[];
   avgTicket: number;
+  /** Cortesías entregadas ($0): no suman a caja, sí a unidades físicas (byItem). amount = valor carta. */
+  courtesy: { count: number; units: number; listValue: number; byProduct: ProductCount[]; byPerson: { name: string; units: number; listValue: number }[] };
 }
 
 function hourKey(iso: string): { key: string; label: string } {
@@ -40,6 +42,9 @@ export function summarize(shift: Shift, sales: Sale[], movements: Movement[]): S
     tarjeta: { count: 0, amount: 0 },
   };
   const prod = new Map<string, ProductCount>();
+  const cProd = new Map<string, ProductCount>();
+  const cPerson = new Map<string, { name: string; units: number; listValue: number }>();
+  const courtesy = { count: 0, units: 0, listValue: 0 };
   const items = new Map<string, number>();
   let salesCount = 0;
   let voidedCount = 0;
@@ -54,6 +59,27 @@ export function summarize(shift: Shift, sales: Sale[], movements: Movement[]): S
     if (s.voided) {
       voidedCount++;
       voidedAmount += s.total;
+      continue;
+    }
+    if (s.method === 'cortesia') {
+      courtesy.count++;
+      const person = s.courtesy?.name ?? 'Cortesía';
+      const pp = cPerson.get(person) ?? { name: person, units: 0, listValue: 0 };
+      for (const it of s.items) {
+        const lv = (it.listPrice ?? 0) * it.qty;
+        courtesy.units += it.qty;
+        courtesy.listValue += lv;
+        pp.units += it.qty;
+        pp.listValue += lv;
+        const key = `${it.name}|${it.variantLabel ?? ''}`;
+        const pc = cProd.get(key) ?? { name: it.name, variantLabel: it.variantLabel, qty: 0, amount: 0 };
+        pc.qty += it.qty;
+        pc.amount += lv;
+        cProd.set(key, pc);
+        // las unidades físicas salen del stock igual que una venta
+        for (const c of it.components) items.set(c.item, (items.get(c.item) ?? 0) + c.qty * it.qty);
+      }
+      cPerson.set(person, pp);
       continue;
     }
     salesCount++;
@@ -96,6 +122,11 @@ export function summarize(shift: Shift, sales: Sale[], movements: Movement[]): S
     byProduct: [...prod.values()].sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name)),
     byHour: [...hours.values()].sort((a, b) => a.key.localeCompare(b.key)),
     avgTicket: salesCount ? Math.round(totalSales / salesCount) : 0,
+    courtesy: {
+      ...courtesy,
+      byProduct: [...cProd.values()].sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name)),
+      byPerson: [...cPerson.values()].sort((a, b) => b.units - a.units || a.name.localeCompare(b.name)),
+    },
     byItem: [...items.entries()].map(([item, qty]) => ({ item, qty })).sort((a, b) => b.qty - a.qty || a.item.localeCompare(b.item)),
   };
 }

@@ -98,6 +98,51 @@ describe('maquetado 58mm', () => {
   });
 });
 
+describe('cortesías', () => {
+  const free: Sale = {
+    ...sale,
+    id: 'c1',
+    ticketNo: 43,
+    method: 'cortesia',
+    total: 0,
+    courtesy: { source: 'pedir', name: 'Mateo - DJ 02hs', code: 'MATEO-7K' },
+    items: [{ productId: 'fernet', name: 'Fernet Branca con Coca', unitPrice: 0, listPrice: 10000, qty: 2, components: [{ item: 'Fernet Branca con Coca', qty: 1 }] }],
+  };
+
+  it('comanda 58mm: número grande, CORTESIA, nombre, bebidas y $0', () => {
+    const r = saleReceipt(free, S);
+    widthOk(r);
+    const txt = receiptToText(r);
+    expect(r.lines.find((l) => l.kind === 'text' && l.text === '#0043')).toMatchObject({ w: 3, h: 3 });
+    expect(r.lines.find((l) => l.kind === 'text' && l.text === 'CORTESIA')).toMatchObject({ w: 2, bold: true });
+    expect(txt).toContain('Mateo - DJ 02hs');
+    expect(txt).toContain('2x Fernet Branca con Coca');
+    expect(txt).toMatch(/TOTAL\s+\$0\b/);
+    expect(txt).toContain('Valor carta:');
+    expect(txt).toContain('$20.000');
+    console.log('\n' + txt);
+  });
+
+  it('Z: cortesías aparte, sin tocar ventas ni efectivo; unidades físicas incluidas', () => {
+    const shift: Shift = { id: 'sh', number: 1, openedAt: sale.createdAt, openedBy: 'x', operator: 'Caja', openingCash: 50000, status: 'closed', closedAt: sale.createdAt, counted: { efectivo: 50000, mp: 47000, tarjeta: 0 } };
+    const sum = summarize(shift, [sale, free], []);
+    expect(sum.totalSales).toBe(47000);
+    expect(sum.salesCount).toBe(1);
+    expect(sum.expected).toEqual({ efectivo: 50000, mp: 47000, tarjeta: 0 });
+    expect(sum.courtesy).toMatchObject({ count: 1, units: 2, listValue: 20000 });
+    expect(sum.courtesy.byPerson).toEqual([{ name: 'Mateo - DJ 02hs', units: 2, listValue: 20000 }]);
+    expect(sum.byItem.find((i) => i.item === 'Fernet Branca con Coca')!.qty).toBe(2 + 1 + 2);
+    for (const cols of [32, 48]) {
+      const z = zReceipt(shift, sum, [], { ...S, columns: cols });
+      widthOk(z);
+      const txt = receiptToText(z);
+      expect(txt).toContain('CORTESIAS ($0, NO SUMAN A CAJA)');
+      expect(txt).toMatch(/Cortesias entregadas:\s+2 u\./);
+      expect(txt).toContain('Mateo - DJ 02hs');
+    }
+  });
+});
+
 describe('ESC/POS', () => {
   it('genera init, tamaño grande, avance de papel y sin corte por defecto', () => {
     const bytes = Array.from(toEscPos(saleReceipt(sale, S)));

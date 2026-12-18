@@ -89,7 +89,22 @@ Editá la `URL` adentro si el dominio de Vercel es otro.
   cobrar, vuelve a la lista. Los precios los pone el servidor, no el celular; límite anti-spam por
   IP. Si el aviso de "cobrado" no sale por falta de red, se reintenta solo.
 - **Panel en vivo** (`/panel`): totales por medio de pago, ventas por hora, cajas en línea,
-  unidades, más vendidos y últimas ventas de todas las cajas.
+  unidades, más vendidos y últimas ventas de todas las cajas. Tarjeta aparte "Cortesías X / Tope".
+- **Cortesías** (admin, con nube; reemplaza los tickets de papel de DJs/staff): tope global de la
+  noche, pausar/activar todo, alta por persona (código automático tipo `MATEO-7K` o manual) o carga
+  rápida pegando `Nombre, Cantidad` por renglón, `+1/-1`, pausar a alguien, **Copiar link
+  WhatsApp** (`/pedir?c=CODIGO`) y registro en vivo. Regla: 1 consumición = 1 bebida individual
+  (promos afuera salvo que se habiliten). En `/pedir` la persona ve "Hola X · Te quedan N de M",
+  sólo las bebidas permitidas y con stock, pide a $0 y muestra el código; cuando la barra entrega,
+  el celular pasa a **ENTREGADO**. En la caja el pedido aparece como **CORTESÍA · Nombre** y se
+  entrega con un botón (no se puede cobrar ni agrandar). Plan B sin celular: botón **Cortesía ($0)**
+  en Vender, con el código de la persona o con PIN admin (este anda sin Internet y puede pasar el
+  tope). Contabilidad: se guarda con `method: 'cortesia'` y total $0: no entra en Efectivo/MP/Posnet
+  ni en el efectivo esperado del arqueo, sí descuenta stock y se imprime la comanda. En Caja, Ticket
+  Z y CSV figuran aparte: "Cortesías entregadas: N unidades (valor carta $X)". Los canjes se
+  descuentan en una transacción con bloqueo (nadie se pasa del cupo ni del tope aunque toquen dos
+  veces); si la barra cancela el pedido, vence, o se anula la venta, el crédito vuelve solo.
+  Para que la barra vea los pedidos, "Recibir pedidos desde el celular" tiene que estar activo.
 
 ## Impresora térmica
 

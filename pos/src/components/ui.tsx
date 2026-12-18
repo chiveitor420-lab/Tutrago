@@ -38,6 +38,7 @@ export function PinPad({ onSubmit, error, length = 4 }: { onSubmit: (pin: string
   };
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.tagName === 'INPUT') return; // escribiendo en otro campo (ej. nombre)
       if (/^\d$/.test(e.key)) add(e.key);
       else if (e.key === 'Backspace') setPin((p) => p.slice(0, -1));
     };
@@ -142,13 +143,14 @@ export function Toasts() {
 
 export function TopBar() {
   const { settings, user, shift, view, setView, logout, printerState, online, nextTicket, cloud, syncCloud } = useApp();
-  const tabs: { id: View; label: string; admin?: boolean }[] = [
+  const tabs = [
     { id: 'pos', label: 'Vender' },
     { id: 'caja', label: 'Caja' },
     { id: 'stock', label: 'Stock' },
     { id: 'carta', label: 'Carta' },
+    { id: 'cortesias', label: 'Cortesías', admin: true },
     { id: 'ajustes', label: 'Ajustes' },
-  ];
+  ].filter((t) => !t.admin || user?.role === 'admin') as { id: View; label: string; admin?: boolean }[];
   return (
     <header className="topbar">
       <div className="brand">

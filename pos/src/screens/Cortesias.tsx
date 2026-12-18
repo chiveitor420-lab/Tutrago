@@ -1,0 +1,377 @@
+import { Copy, Gift, Minus, Pause, Play, Plus, Send, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Stat } from '../components/ui';
+import { api } from '../lib/cloud';
+import { money, time } from '../lib/format';
+import { CATEGORIES } from '../lib/types';
+import { useApp } from '../state';
+
+interface Voucher {
+  id: string;
+  name: string;
+  code: string;
+  quota: number;
+  used: number;
+  active: boolean;
+  allowedCategories: string[];
+  allowedProductIds: string[];
+  allowPromos: boolean;
+  listValue: number;
+}
+interface Data {
+  config: { enabled: boolean; globalMax: number | null };
+  stats: { used: number; delivered: number; listValue: number };
+  vouchers: Voucher[];
+}
+interface LogRow {
+  id: string;
+  name: string;
+  code?: string;
+  source: 'pedir' | 'pos-codigo' | 'pos-admin';
+  units: number;
+  listValue: number;
+  items: { name: string; qty: number; variantLabel?: string }[];
+  status: 'reserved' | 'delivered' | 'refunded';
+  orderCode?: string;
+  createdAt: string;
+}
+
+const STATUS: Record<LogRow['status'], string> = { reserved: 'Pedido (en barra)', delivered: 'Entregado', refunded: 'Devuelto' };
+const SOURCE: Record<LogRow['source'], string> = { pedir: 'Celular', 'pos-codigo': 'Barra con código', 'pos-admin': 'Barra con PIN admin' };
+const SINGLE_CATS = CATEGORIES.filter((c) => c.id !== 'promos');
+
+/** Lista rápida: "Nombre, Cantidad[, CÓDIGO]" por renglón (también acepta tab o punto y coma). */
+export function parseBulk(text: string): { name: string; quota: number; code?: string }[] {
+  return text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => {
+      const parts = l.split(/[,;\t]/).map((x) => x.trim());
+      const name = parts[0];
+      const n = parts[1] ? parseInt(parts[1], 10) : 1;
+      return { name, quota: Number.isFinite(n) && n >= 0 ? n : 1, code: parts[2] || undefined };
+    })
+    .filter((x) => x.name);
+}
+
+/**
+ * Consumiciones / cortesías digitales del evento (sólo admin, necesita la nube).
+ * Tope global, códigos por persona con cupo, link de WhatsApp y registro en vivo.
+ */
+export function Cortesias() {
+  const { settings, products, toast, setView } = useApp();
+  const cloudOn = settings.cloudEnabled && !!settings.apiKey;
+  const [data, setData] = useState<Data | null>(null);
+  const [log, setLog] = useState<LogRow[]>([]);
+  const [err, setErr] = useState<string>();
+  const [capTxt, setCapTxt] = useState('');
+  const [q, setQ] = useState('');
+  // alta
+  const [name, setName] = useState('');
+  const [code, setCode] = useState('');
+  const [quota, setQuota] = useState(2);
+  const [cats, setCats] = useState<string[]>([]);
+  const [prods, setProds] = useState<string[]>([]);
+  const [promos, setPromos] = useState(false);
+  const [bulk, setBulk] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      const [d, l] = await Promise.all([api<Data>(settings, 'vouchers'), api<{ log: LogRow[] }>(settings, 'vouchers/log')]);
+      setData(d);
+      setLog(l.log);
+      setErr(undefined);
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  }, [settings]);
+
+  useEffect(() => {
+    if (!cloudOn) return;
+    load();
+    const t = setInterval(load, 10_000);
+    return () => clearInterval(t);
+  }, [cloudOn, load]);
+
+  useEffect(() => {
+    if (data) setCapTxt(data.config.globalMax === null ? '' : String(data.config.globalMax));
+    // sólo al cargar la config, no en cada refresco mientras se escribe
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data?.config.globalMax]);
+
+  const run = async (fn: () => Promise<unknown>, ok?: string) => {
+    try {
+      await fn();
+      if (ok) toast({ kind: 'ok', text: ok });
+      await load();
+      return true;
+    } catch (e: any) {
+      toast({ kind: 'error', text: e.message });
+      return false;
+    }
+  };
+
+  const origin = (settings.apiBase || location.origin).replace(/\/$/, '');
+  const link = (v: Voucher) => `${origin}/pedir?c=${encodeURIComponent(v.code)}`;
+  const message = (v: Voucher) =>
+    `Hola ${v.name}! Tenés ${v.quota === 1 ? '1 consumición' : `${v.quota} consumiciones`} en ${settings.eventName}. ` +
+    `Pedí desde acá y retirá en la barra con el código que te aparece (no hace falta pagar): ${link(v)}`;
+  const copy = async (text: string, what: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast({ kind: 'ok', text: `${what} copiado` });
+    } catch {
+      prompt('Copiá el texto:', text);
+    }
+  };
+
+  const allowed = { allowedCategories: cats, allowedProductIds: prods, allowPromos: promos };
+  const singles = useMemo(() => products.filter((p) => p.category !== 'promos'), [products]);
+  const bulkRows = useMemo(() => parseBulk(bulk), [bulk]);
+  const allowedText = (v: Voucher) => {
+    const parts = [
+      ...v.allowedCategories.map((c) => CATEGORIES.find((x) => x.id === c)?.label ?? c),
+      ...v.allowedProductIds.map((id) => products.find((p) => p.id === id)?.name ?? id),
+    ];
+    return (parts.length ? parts.join(', ') : 'Toda la carta individual') + (v.allowPromos ? ' + promos' : '');
+  };
+
+  if (!cloudOn)
+    return (
+      <div className="page">
+        <div className="page-head">
+          <h1>Cortesías</h1>
+        </div>
+        <div className="banner warn">Las consumiciones digitales usan la nube. Activá "Sincronizar con la nube" en Ajustes.</div>
+        <button className="btn primary big" onClick={() => setView('ajustes')}>
+          Ir a Ajustes
+        </button>
+      </div>
+    );
+
+  const vouchers = (data?.vouchers ?? []).filter((v) => !q || `${v.name} ${v.code}`.toLowerCase().includes(q.toLowerCase()));
+  const cap = data?.config.globalMax ?? null;
+  const used = data?.stats.used ?? 0;
+  const assigned = (data?.vouchers ?? []).reduce((a, v) => a + v.quota, 0);
+
+  return (
+    <div className="page" data-testid="cortesias">
+      <div className="page-head">
+        <h1>
+          Cortesías <span className="muted">· consumiciones digitales</span>
+        </h1>
+      </div>
+      {err && <div className="banner warn">{err}</div>}
+      {!settings.qrOrdersEnabled && (
+        <div className="banner warn">
+          Para que la barra vea los pedidos de cortesía activá "Recibir pedidos desde el celular" en Ajustes → Nube.
+        </div>
+      )}
+
+      <div className="card courtesy-card">
+        <h3>Límite total de cortesías de la noche</h3>
+        <div className="stats">
+          <Stat label="Usadas" value={`${used} / ${cap ?? 'sin tope'}`} sub={`entregadas ${data?.stats.delivered ?? 0}`} tone="courtesy" />
+          <Stat label="Valor a precio de carta" value={money(data?.stats.listValue ?? 0)} sub="no suma a la recaudación" />
+          <Stat label="Asignadas a personas" value={String(assigned)} sub={`${data?.vouchers.length ?? 0} códigos`} />
+        </div>
+        {cap !== null && (
+          <div className={`meter ${used >= cap ? 'full' : ''}`} data-testid="courtesy-meter">
+            <span style={{ width: `${Math.min(100, (used / Math.max(1, cap)) * 100)}%` }} />
+          </div>
+        )}
+        <div className="form-grid">
+          <label className="field">
+            <span>Tope global (vacío = sin tope)</span>
+            <input inputMode="numeric" value={capTxt} onChange={(e) => setCapTxt(e.target.value.replace(/\D/g, ''))} placeholder="Ej: 50" data-testid="courtesy-cap" />
+          </label>
+        </div>
+        <div className="actions">
+          <button
+            className="btn primary"
+            onClick={() => run(() => api(settings, 'vouchers/config', { method: 'PUT', json: { globalMax: capTxt === '' ? null : Number(capTxt) } }), 'Tope guardado')}
+            data-testid="courtesy-cap-save"
+          >
+            Guardar tope
+          </button>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!!data?.config.enabled}
+              onChange={(e) => run(() => api(settings, 'vouchers/config', { method: 'PUT', json: { enabled: e.target.checked } }), e.target.checked ? 'Cortesías activadas' : 'Cortesías pausadas')}
+              data-testid="courtesy-enabled"
+            />
+            Cortesías activadas {data && !data.config.enabled && <b className="warn">· PAUSADAS</b>}
+          </label>
+        </div>
+      </div>
+
+      <div className="two-col">
+        <div className="card">
+          <h3>Nueva persona</h3>
+          <div className="form-grid">
+            <label className="field">
+              <span>Nombre visible</span>
+              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Ej: Mateo - DJ 02hs" data-testid="voucher-name" />
+            </label>
+            <label className="field">
+              <span>Código (vacío = automático)</span>
+              <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Ej: MATEO-7K" data-testid="voucher-code" />
+            </label>
+            <label className="field">
+              <span>Cantidad</span>
+              <input inputMode="numeric" value={quota} onChange={(e) => setQuota(Math.min(1000, Number(e.target.value.replace(/\D/g, '')) || 0))} data-testid="voucher-quota" />
+            </label>
+          </div>
+          <p className="small muted">Qué puede pedir (nada marcado = toda la carta individual · 1 consumición = 1 bebida):</p>
+          <div className="chips">
+            {SINGLE_CATS.map((c) => (
+              <button key={c.id} className={`chip ${cats.includes(c.id) ? 'on' : ''}`} onClick={() => setCats((x) => (x.includes(c.id) ? x.filter((y) => y !== c.id) : [...x, c.id]))}>
+                {c.label}
+              </button>
+            ))}
+          </div>
+          <details>
+            <summary className="muted small">Productos puntuales</summary>
+            <div className="chips">
+              {singles.map((p) => (
+                <button key={p.id} className={`chip ${prods.includes(p.id) ? 'on' : ''}`} onClick={() => setProds((x) => (x.includes(p.id) ? x.filter((y) => y !== p.id) : [...x, p.id]))}>
+                  {p.name}
+                </button>
+              ))}
+            </div>
+          </details>
+          <label className="check small">
+            <input type="checkbox" checked={promos} onChange={(e) => setPromos(e.target.checked)} /> Permitir promos (una promo cuenta como 1 consumición)
+          </label>
+          <button
+            className="btn primary big"
+            disabled={!name.trim()}
+            onClick={async () => {
+              const ok = await run(() => api(settings, 'vouchers', { method: 'POST', json: { items: [{ name, code: code || undefined, quota, ...allowed }] } }), `${name} cargado`);
+              if (ok) (setName(''), setCode(''));
+            }}
+            data-testid="voucher-create"
+          >
+            <Plus className="ic" size={16} /> Crear código
+          </button>
+        </div>
+
+        <div className="card bulk">
+          <h3>Carga rápida</h3>
+          <p className="small muted">
+            Un renglón por persona: <code>Nombre, Cantidad</code> (opcional <code>, CODIGO</code>). Usa lo marcado en "Qué puede pedir".
+          </p>
+          <label className="field">
+            <span>Lista</span>
+            <textarea value={bulk} onChange={(e) => setBulk(e.target.value)} placeholder={'Mateo - DJ 02hs, 3\nFranco - Caja, 2\nSonido, 2'} data-testid="voucher-bulk" />
+          </label>
+          <button
+            className="btn primary big"
+            disabled={!bulkRows.length}
+            onClick={async () => {
+              const ok = await run(
+                () => api(settings, 'vouchers', { method: 'POST', json: { items: bulkRows.map((r) => ({ ...r, ...allowed })) } }),
+                `${bulkRows.length} personas cargadas`
+              );
+              if (ok) setBulk('');
+            }}
+            data-testid="voucher-bulk-create"
+          >
+            Cargar {bulkRows.length || ''} {bulkRows.length === 1 ? 'persona' : 'personas'}
+          </button>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="page-head">
+          <h3>Personas y códigos ({data?.vouchers.length ?? 0})</h3>
+          <input className="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar" />
+        </div>
+        <table className="table vouchers-table" data-testid="vouchers-table">
+          <tbody>
+            {vouchers.map((v) => (
+              <tr key={v.id} className={v.active ? '' : 'paused'} data-testid={`voucher-${v.code}`}>
+                <td>
+                  <b>{v.name}</b>
+                  <div className="small muted">{allowedText(v)}</div>
+                </td>
+                <td className="code">{v.code}</td>
+                <td className="num big" data-testid={`voucher-usage-${v.code}`}>
+                  {v.used}/{v.quota}
+                </td>
+                <td className="row-actions">
+                  <button className="btn small" aria-label="Restar 1" onClick={() => run(() => api(settings, 'vouchers/update', { method: 'POST', json: { id: v.id, quotaDelta: -1 } }))} disabled={v.quota <= v.used} data-testid={`voucher-minus-${v.code}`}>
+                    <Minus className="ic" size={14} />
+                  </button>
+                  <button className="btn small" aria-label="Sumar 1" onClick={() => run(() => api(settings, 'vouchers/update', { method: 'POST', json: { id: v.id, quotaDelta: 1 } }))} data-testid={`voucher-plus-${v.code}`}>
+                    <Plus className="ic" size={14} />
+                  </button>
+                  <button
+                    className={`btn small ${v.active ? '' : 'ok'}`}
+                    onClick={() => run(() => api(settings, 'vouchers/update', { method: 'POST', json: { id: v.id, active: !v.active } }), `${v.name}: ${v.active ? 'pausado' : 'activo'}`)}
+                    data-testid={`voucher-toggle-${v.code}`}
+                  >
+                    {v.active ? <Pause className="ic" size={14} /> : <Play className="ic" size={14} />}
+                    {v.active ? 'Pausar' : 'Activar'}
+                  </button>
+                  <button className="btn small" onClick={() => copy(message(v), 'Mensaje con link')} data-testid={`voucher-copy-${v.code}`}>
+                    <Copy className="ic" size={14} /> Copiar link WhatsApp
+                  </button>
+                  <a className="btn small" href={`https://wa.me/?text=${encodeURIComponent(message(v))}`} target="_blank" rel="noreferrer">
+                    <Send className="ic" size={14} /> WhatsApp
+                  </a>
+                  {v.used === 0 && (
+                    <button
+                      className="btn small danger"
+                      aria-label="Borrar"
+                      onClick={() => confirm(`¿Borrar el código de ${v.name}?`) && run(() => api(settings, 'vouchers/delete', { method: 'POST', json: { id: v.id } }), 'Borrado')}
+                    >
+                      <Trash2 className="ic" size={14} />
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+            {!vouchers.length && (
+              <tr>
+                <td className="muted">{data ? 'Todavía no hay códigos.' : 'Cargando…'}</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="card">
+        <h3>
+          <Gift className="ic" size={16} /> Registro en vivo
+        </h3>
+        <table className="table" data-testid="vouchers-log">
+          <tbody>
+            {log.map((r) => (
+              <tr key={r.id} className={r.status === 'refunded' ? 'muted' : ''}>
+                <td>{time(r.createdAt)}</td>
+                <td>
+                  <b>{r.name}</b> {r.code && <small className="muted">{r.code}</small>}
+                </td>
+                <td>{r.items.map((i) => `${i.qty}x ${i.name}${i.variantLabel ? ` (${i.variantLabel})` : ''}`).join(', ')}</td>
+                <td className="small muted">
+                  {SOURCE[r.source] ?? r.source}
+                  {r.orderCode ? ` · ${r.orderCode}` : ''}
+                </td>
+                <td className={r.status === 'delivered' ? 'ok' : r.status === 'refunded' ? 'muted' : 'warn'}>{STATUS[r.status] ?? r.status}</td>
+                <td className="num muted">{money(r.listValue)}</td>
+              </tr>
+            ))}
+            {!log.length && (
+              <tr>
+                <td className="muted">Todavía no se pidió ninguna cortesía.</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

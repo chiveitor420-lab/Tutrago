@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { resetDbHandle } from './db';
 import {
   addMovement, closeShift, createSale, ensureSeeded, exportAll, importAll, loadProducts, loadShiftData, loadUsers,
-  nextTicketNo, openShift, resolveCart, voidSale, wipeAll,
+  nextTicketNo, openShift, resolveCart, stockRemaining, voidSale, wipeAll,
 } from './store';
 import { summarize, diff } from './report';
 
@@ -86,6 +86,33 @@ describe('turno completo', () => {
     const sales = await Promise.all(Array.from({ length: 25 }, () => createSale(shift.id, items, 'efectivo', cajero, 'x')));
     expect(new Set(sales.map((s) => s.ticketNo)).size).toBe(25);
     expect(await nextTicketNo()).toBe(26);
+  });
+
+  it('cortesía: $0 con precio de carta, ticket correlativo, descuenta stock, no toca la caja', async () => {
+    const [cajero] = await loadUsers();
+    const products = await loadProducts();
+    const shift = await openShift(10000, cajero, 'x');
+    const items = resolveCart([{ key: 'a', productId: 'heineken', qty: 2 }], products);
+    await expect(createSale(shift.id, items, 'cortesia', cajero, 'x')).rejects.toThrow(/a quién/);
+    await expect(createSale(shift.id, items, 'efectivo', cajero, 'x', { courtesy: { source: 'pos-admin', name: 'x' } })).rejects.toThrow(/medio de pago/);
+    const paid = await createSale(shift.id, items, 'efectivo', cajero, 'x');
+    const free = await createSale(shift.id, items, 'cortesia', cajero, 'x', { courtesy: { source: 'pos-admin', name: 'Sonidista', authorizedBy: 'Admin' }, cashGiven: 99999 });
+    expect(free.ticketNo).toBe(paid.ticketNo + 1);
+    expect(free.total).toBe(0);
+    expect(free.cashGiven).toBeUndefined();
+    expect(free.items[0]).toMatchObject({ unitPrice: 0, listPrice: 8000, qty: 2 });
+    const st = { 'Cerveza Heineken': { count: 10, alert: 2, setAt: new Date(0).toISOString() } };
+    const { sales } = await loadShiftData(shift.id);
+    expect(stockRemaining(st, sales)['Cerveza Heineken']).toBe(6);
+    const sum = summarize(shift, sales, []);
+    expect(sum.byMethod.efectivo).toEqual({ count: 1, amount: 16000 });
+    expect(sum.expected.efectivo).toBe(26000);
+    expect(sum.courtesy).toMatchObject({ units: 2, listValue: 16000 });
+    // anulada: vuelve el stock y sale del resumen
+    await voidSale(free.id, 'error', 'x');
+    const after = await loadShiftData(shift.id);
+    expect(stockRemaining(st, after.sales)['Cerveza Heineken']).toBe(8);
+    expect(summarize(shift, after.sales, []).courtesy.units).toBe(0);
   });
 
   it('backup export/import ida y vuelta', async () => {

@@ -6,7 +6,7 @@
  */
 import { dateTime, money, signedMoney } from './format';
 import { diff, type ShiftSummary } from './report';
-import { PAY_METHODS, ticketLabel, type Movement, type Sale, type Settings, type Shift } from './types';
+import { methodLabel, ticketLabel, type Movement, type Sale, type Settings, type Shift } from './types';
 
 export type Align = 'left' | 'center' | 'right';
 
@@ -134,8 +134,6 @@ function header(b: Builder, s: Settings) {
   if (s.barName) b.text(s.barName, { align: 'center' });
 }
 
-const methodLabel = (m: string) => PAY_METHODS.find((p) => p.id === m)?.label ?? m;
-
 export function saleReceipt(sale: Sale, s: Settings, opts: { reprint?: boolean; copy?: string } = {}): Receipt {
   const b = new Builder(s.columns);
   header(b, s);
@@ -144,6 +142,11 @@ export function saleReceipt(sale: Sale, s: Settings, opts: { reprint?: boolean; 
   if (opts.copy) b.text(`-- ${opts.copy} --`, { align: 'center', bold: true });
   // Número bien grande: 3x ancho y alto
   b.raw(`#${ticketLabel(sale)}`, { align: 'center', bold: true, w: 3, h: 3 });
+  const free = sale.method === 'cortesia';
+  if (free) {
+    b.raw('CORTESIA', { align: 'center', bold: true, w: 2, h: 2 });
+    b.text(sale.courtesy?.name ?? '', { align: 'center', bold: true, h: 2 });
+  }
   b.rule('-');
   for (const it of sale.items) {
     const prefix = `${it.qty}x `;
@@ -155,6 +158,11 @@ export function saleReceipt(sale: Sale, s: Settings, opts: { reprint?: boolean; 
   b.rule('-');
   b.pair('TOTAL', money(sale.total), { bold: true, h: 2 });
   b.pair('Pago:', methodLabel(sale.method).toUpperCase(), { bold: true });
+  if (free) {
+    if (sale.courtesy?.code) b.pair('Codigo:', sale.courtesy.code);
+    if (sale.courtesy?.authorizedBy) b.pair('Autorizo:', sale.courtesy.authorizedBy);
+    b.pair('Valor carta:', money(sale.items.reduce((a, i) => a + (i.listPrice ?? 0) * i.qty, 0)));
+  }
   b.pair('Fecha:', dateTime(sale.createdAt));
   b.pair('Caja:', sale.operator);
   if (sale.mpPaymentId) b.pair('Op. MP:', sale.mpPaymentId);
@@ -217,6 +225,18 @@ export function zReceipt(shift: Shift, sum: ShiftSummary, movements: Movement[],
   b.pair('TOTAL VENTAS', money(sum.totalSales), { bold: true, h: 2 });
   b.pair('Ticket promedio', money(sum.avgTicket));
 
+  b.rule('-').text('CORTESIAS ($0, NO SUMAN A CAJA)', { bold: true });
+  b.pair('Cortesias entregadas:', `${sum.courtesy.units} u.`, { bold: true });
+  b.pair('Valor carta', money(sum.courtesy.listValue));
+  for (const p of sum.courtesy.byProduct) {
+    b.pair(`${p.qty}x ${p.name}`, money(p.amount), { indent: `${p.qty}x `.length });
+    if (p.variantLabel) b.text(`   > ${p.variantLabel}`);
+  }
+  if (sum.courtesy.byPerson.length) {
+    b.text('Por persona:');
+    for (const p of sum.courtesy.byPerson) b.pair(`  ${p.name}`, `${p.units} u.`, { indent: 4 });
+  }
+
   b.rule('-').text('EFECTIVO EN CAJA', { bold: true });
   b.pair('Fondo inicial', money(shift.openingCash));
   b.pair('+ Ventas efectivo', money(sum.byMethod.efectivo.amount));
@@ -258,7 +278,7 @@ export function zReceipt(shift: Shift, sum: ShiftSummary, movements: Movement[],
   }
 
   b.rule('-').text('UNIDADES FISICAS (STOCK)', { bold: true });
-  b.text('Promos desglosadas por bebida');
+  b.text('Promos desglosadas por bebida, incluye cortesias');
   for (const i of sum.byItem) b.pair(i.item, String(i.qty), { indent: 2 });
 
   b.rule('=');
