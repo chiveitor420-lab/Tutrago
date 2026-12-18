@@ -8,14 +8,29 @@
  *    GET  /api/data?since=ISO       datos para el panel en vivo (incremental)
  *    POST /api/mp/create            crea cobro Mercado Pago (link + QR)
  *    GET  /api/mp/status?ref=       estado del cobro
+ *    GET  /api/mp/oauth/status      estado de cuenta MP conectada
+ *    POST /api/mp/oauth/start       inicia autorización OAuth de Mercado Pago
+ *    POST /api/mp/oauth/disconnect  desvincula la cuenta MP conectada
  *    GET  /api/orders               pedidos QR pendientes · POST /api/orders/take · POST /api/orders/cancel
  *  Públicas (cliente con el celular):
+ *    GET  /api/mp/oauth/callback    callback OAuth de Mercado Pago (protegido por state CSRF)
  *    GET  /api/public/menu          carta disponible
  *    POST /api/public/order         crea pedido -> código para retirar/pagar en barra
  *    GET  /api/public/order?id=     estado del pedido
  */
 import { HttpError, ready, dbUrl } from './db.js';
-import { mockPay, mpCreate, mpStatus } from './mp.js';
+import {
+  isMpReady,
+  isOAuthConfigured,
+  mockPay,
+  mpCreate,
+  mpOAuthCallback,
+  mpOAuthDisconnect,
+  mpOAuthStart,
+  mpOAuthStatus,
+  mpStatus,
+  sanitizeReturnTo,
+} from './mp.js';
 
 type Handler = (req: Request, url: URL) => Promise<unknown>;
 
@@ -56,7 +71,13 @@ async function body<T>(req: Request): Promise<T> {
 const MAX_BATCH = 500;
 
 const routes: Record<string, Handler> = {
-  'GET health': async () => ({ ok: true, db: !!dbUrl(), mp: !!process.env.MP_ACCESS_TOKEN || process.env.MP_MOCK === '1', time: new Date().toISOString() }),
+  'GET health': async () => ({
+    ok: true,
+    db: !!dbUrl(),
+    mp: await isMpReady(),
+    mpOAuthConfigured: isOAuthConfigured(),
+    time: new Date().toISOString(),
+  }),
 
   'POST sync': async (req) => {
     const b = await body<{ device: { id: string; name?: string; code?: string }; sales?: any[]; movements?: any[]; shifts?: any[] }>(req);
@@ -158,6 +179,41 @@ const routes: Record<string, Handler> = {
   },
 
   'POST mp/mock-pay': async (_req, url) => mockPay(url.searchParams.get('ref') ?? ''),
+
+  'GET mp/oauth/status': async () => mpOAuthStatus(),
+
+  'POST mp/oauth/start': async (req, url) => {
+    const b = await body<{ returnTo?: string }>(req).catch(() => ({} as { returnTo?: string }));
+    const proto = req.headers.get('x-forwarded-proto') || url.protocol.replace(/:$/, '') || 'https';
+    const host = req.headers.get('x-forwarded-host') || req.headers.get('host') || url.host;
+    const origin = `${proto}://${host}`;
+    return mpOAuthStart(origin, b?.returnTo);
+  },
+
+  'POST mp/oauth/disconnect': async () => mpOAuthDisconnect(),
+
+  'GET mp/oauth/callback': async (_req, url) => {
+    const err = url.searchParams.get('error');
+    const code = url.searchParams.get('code') ?? '';
+    const state = url.searchParams.get('state') ?? '';
+    if (err) {
+      const target = new URL('/', url.origin);
+      target.searchParams.set('mp_oauth', 'error');
+      target.searchParams.set('reason', err);
+      return new Response(null, { status: 302, headers: { Location: target.pathname + target.search } });
+    }
+    try {
+      const { returnTo } = await mpOAuthCallback(code, state);
+      const target = new URL(sanitizeReturnTo(returnTo), url.origin);
+      target.searchParams.set('mp_oauth', 'ok');
+      return new Response(null, { status: 302, headers: { Location: target.pathname + target.search } });
+    } catch (e: any) {
+      const target = new URL('/', url.origin);
+      target.searchParams.set('mp_oauth', 'error');
+      target.searchParams.set('reason', e?.message ?? 'Error al vincular Mercado Pago');
+      return new Response(null, { status: 302, headers: { Location: target.pathname + target.search } });
+    }
+  },
 
   'GET orders': async () => {
     const db = await ready();
@@ -276,7 +332,7 @@ const routes: Record<string, Handler> = {
   },
 };
 
-const PUBLIC = new Set(['GET health', 'GET public/menu', 'POST public/order', 'GET public/order']);
+const PUBLIC = new Set(['GET health', 'GET mp/oauth/callback', 'GET public/menu', 'POST public/order', 'GET public/order']);
 const LETTERS = 'ACDEFHJKLMNPRTUVWXY'; // sin letras confusas (B/8, O/0, I/1, S/5…)
 
 function randomCode() {
@@ -294,7 +350,8 @@ export async function route(req: Request): Promise<Response> {
   if (!h) return json({ error: `No existe ${key}` }, 404);
   try {
     if (!PUBLIC.has(key)) requireKey(req, key);
-    return json(await h(req, url));
+    const out = await h(req, url);
+    return out instanceof Response ? out : json(out);
   } catch (e: any) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status);
     console.error('[api]', key, e);

@@ -1,7 +1,7 @@
 import { Printer } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { api, pullCatalog, pushCatalog } from '../lib/cloud';
+import { api, mpOAuthDisconnect, mpOAuthStart, mpOAuthStatus, pullCatalog, pushCatalog, type MpOAuthStatus } from '../lib/cloud';
 import { markAllDirty, setCatalogVersion } from '../lib/store';
 import { dateTime } from '../lib/format';
 import { download, stamp } from '../lib/export';
@@ -361,6 +361,8 @@ function CloudSettings() {
   const { settings, updateSettings, cloud, syncCloud, reload, toast } = useApp();
   const [testing, setTesting] = useState(false);
   const [poster, setPoster] = useState<string>();
+  const [mpState, setMpState] = useState<MpOAuthStatus | null>(null);
+  const [mpBusy, setMpBusy] = useState(false);
   const [form, setForm] = useState({ apiBase: settings.apiBase, apiKey: settings.apiKey, deviceCode: settings.deviceCode, deviceName: settings.deviceName });
   const origin = (settings.apiBase || (typeof location !== 'undefined' ? location.origin : '')).replace(/\/$/, '');
   const orderUrl = `${origin}/pedir`;
@@ -369,6 +371,22 @@ function CloudSettings() {
   useEffect(() => {
     QRCode.toDataURL(orderUrl, { margin: 1, width: 480 }).then(setPoster);
   }, [orderUrl]);
+
+  const refreshMpStatus = async () => {
+    if (!settings.cloudEnabled || !settings.apiKey) {
+      setMpState(null);
+      return;
+    }
+    try {
+      setMpState(await mpOAuthStatus(settings));
+    } catch {
+      setMpState(null);
+    }
+  };
+
+  useEffect(() => {
+    refreshMpStatus();
+  }, [settings.cloudEnabled, settings.apiKey, settings.apiBase]);
 
   const save = async () => {
     const code = form.deviceCode.trim().toUpperCase().slice(0, 2);
@@ -508,6 +526,68 @@ function CloudSettings() {
             <input type="checkbox" checked={settings.mpEnabled} onChange={(e) => updateSettings({ mpEnabled: e.target.checked })} data-testid="mp-toggle" />
             Cobrar "MP QR" con QR de Mercado Pago por el monto exacto (se confirma solo al acreditarse)
           </label>
+          <div className="banner" data-testid="mp-oauth-box">
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+              <div>
+                <strong>Cuenta de Mercado Pago del evento</strong>
+                <div className="small muted">
+                  {mpState?.source === 'oauth' && mpState.connected
+                    ? `Conectada: ${mpState.account?.nickname || mpState.account?.email || mpState.account?.userId || 'Cuenta vinculada'}`
+                    : mpState?.source === 'env'
+                      ? 'Conectada por variable fija del servidor (MP_ACCESS_TOKEN)'
+                      : mpState?.source === 'mock'
+                        ? 'Modo simulado activo (MP_MOCK=1)'
+                        : mpState?.configured
+                          ? 'Sin cuenta vinculada. El organizador conecta su propio Mercado Pago en 1 clic.'
+                          : 'Para habilitar la conexión en 1 clic, cargá MP_CLIENT_ID y MP_CLIENT_SECRET en el servidor.'}
+                </div>
+              </div>
+              <div className="actions" style={{ margin: 0 }}>
+                {mpState?.source === 'oauth' && mpState.connected ? (
+                  <button
+                    className="btn danger small"
+                    disabled={mpBusy}
+                    data-testid="mp-oauth-disconnect"
+                    onClick={async () => {
+                      if (!confirm('¿Desvincular la cuenta de Mercado Pago de este evento?')) return;
+                      setMpBusy(true);
+                      try {
+                        await mpOAuthDisconnect(settings);
+                        await refreshMpStatus();
+                        toast({ kind: 'ok', text: 'Cuenta de Mercado Pago desvinculada' });
+                      } catch (e: any) {
+                        toast({ kind: 'error', text: e.message });
+                      } finally {
+                        setMpBusy(false);
+                      }
+                    }}
+                  >
+                    Desconectar
+                  </button>
+                ) : (
+                  mpState?.configured && (
+                    <button
+                      className="btn primary small"
+                      disabled={mpBusy}
+                      data-testid="mp-oauth-connect"
+                      onClick={async () => {
+                        setMpBusy(true);
+                        try {
+                          const { url } = await mpOAuthStart(settings, '/');
+                          window.location.href = url;
+                        } catch (e: any) {
+                          toast({ kind: 'error', text: e.message });
+                          setMpBusy(false);
+                        }
+                      }}
+                    >
+                      Conectar cuenta de Mercado Pago
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+          </div>
           <label className="check">
             <input type="checkbox" checked={settings.qrOrdersEnabled} onChange={(e) => updateSettings({ qrOrdersEnabled: e.target.checked })} data-testid="qrorders-toggle" />
             Recibir pedidos desde el celular (QR en las mesas / barra)
