@@ -46,7 +46,10 @@ npm start            # build + servidor en http://localhost:4173  (abrir en Chro
 3. Variables de entorno (Production):
    - `POS_API_KEY`: clave larga al azar (es la "clave de caja" que se carga en Ajustes y en `/panel`).
    - `PANEL_KEY`: otra clave, **sólo lectura**, para el panel en vivo (no puede tocar precios ni ventas).
-   - `MP_ACCESS_TOKEN`: Access Token de la cuenta de Mercado Pago del organizador (opcional).
+   - `MP_CLIENT_ID` y `MP_CLIENT_SECRET`: credenciales de la app plataforma TuTrago en Mercado Pago Developers (permite que **cada organizador conecte su propia cuenta de MP en 1 clic** desde Ajustes → Nube, sin usar la cuenta de TuTrago).
+   - `MP_TOKEN_ENCRYPTION_KEY`: clave secreta para cifrar tokens OAuth en Postgres (opcional; si se omite deriva de `POS_API_KEY`).
+   - `MP_REDIRECT_URI`: URL de callback OAuth (opcional; por defecto usa `https://<tu-dominio>/api/mp/oauth/callback`).
+   - `MP_ACCESS_TOKEN`: Access Token fijo de una sola cuenta (opcional; fallback heredado si no se usa OAuth).
 4. `npx vercel deploy --prod`.
 5. En cada caja (entrando como admin): Ajustes → Nube → clave de caja, letra (A, B…), **Probar
    conexión**, activar "Sincronizar". En la caja principal: **Publicar carta de esta caja**.
@@ -79,8 +82,9 @@ Editá la `URL` adentro si el dominio de Vercel es otro.
   anular; usuarios; backup/restauración; cartel A4 con el QR de pedidos.
 - **Vuelto**: al tocar Efectivo se abre la calculadora ("paga con" → vuelto en grande). Enter o
   EXACTO cobra sin vuelto. Se puede apagar en Ajustes → Caja.
-- **MP QR** (con nube + `MP_ACCESS_TOKEN`): muestra un QR por el monto exacto y registra la venta
-  sola cuando el pago se acredita (con el número de operación en el ticket). Si algo falla,
+- **MP QR** (con nube + cuenta MP conectada por OAuth en Ajustes, o `MP_ACCESS_TOKEN`): muestra un QR por el monto exacto y registra la venta
+  sola cuando el pago se acredita (con el número de operación en el ticket). Cada evento puede vincular
+  su propia cuenta de Mercado Pago con el botón **"Conectar cuenta de Mercado Pago"** en Ajustes. Si algo falla,
   "Ya vi el pago" confirma a mano. Si se recarga la página a mitad del cobro, se retoma el mismo
   QR; al tocar Cancelar se consulta una última vez por si el pago justo entró. Nunca duplica.
 - **Pedidos QR**: el público escanea el cartel, arma el pedido en `/pedir` y recibe un código

@@ -110,6 +110,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setUser((cur) => (cur ? us.find((u) => u.id === cur.id) ?? null : us.find((u) => u.id === sid) ?? null));
   }, []);
 
+  const toastSeq = useRef(0);
+  const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+  const toast = useCallback(
+    (t: Omit<Toast, 'id'>) => {
+      const id = ++toastSeq.current;
+      setToasts((cur) => [...cur.slice(-3), { ...t, id }]);
+      if (!t.sticky) setTimeout(() => dismiss(id), t.kind === 'error' ? 6000 : 2500);
+    },
+    [dismiss]
+  );
+
   useEffect(() => {
     (async () => {
       await store.ensureSeeded();
@@ -135,16 +146,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [reload]);
 
-  const toastSeq = useRef(0);
-  const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
-  const toast = useCallback(
-    (t: Omit<Toast, 'id'>) => {
-      const id = ++toastSeq.current;
-      setToasts((cur) => [...cur.slice(-3), { ...t, id }]);
-      if (!t.sticky) setTimeout(() => dismiss(id), t.kind === 'error' ? 6000 : 2500);
-    },
-    [dismiss]
-  );
+  useEffect(() => {
+    if (!ready || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const status = params.get('mp_oauth');
+    if (!status) return;
+    const reason = params.get('reason');
+    if (status === 'ok') {
+      toast({ kind: 'ok', text: 'Cuenta de Mercado Pago conectada' });
+      setView('ajustes');
+    } else if (status === 'error') {
+      toast({ kind: 'error', text: `No se pudo conectar Mercado Pago: ${reason || 'error inesperado'}` });
+      setView('ajustes');
+    }
+    params.delete('mp_oauth');
+    params.delete('reason');
+    const qs = params.toString();
+    window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : ''));
+  }, [ready, toast]);
 
   const feedback = useCallback((ok: boolean) => {
     if (!settingsRef.current?.sound) return;

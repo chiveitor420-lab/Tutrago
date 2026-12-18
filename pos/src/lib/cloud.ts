@@ -118,3 +118,24 @@ export interface QrOrder {
   createdAt: string;
   items: { productId: string; name: string; qty: number; unitPrice: number; variantLabel?: string }[];
 }
+
+export interface MpOAuthStatus {
+  configured: boolean;
+  connected: boolean;
+  source: 'oauth' | 'env' | 'mock' | 'none';
+  account?: {
+    userId?: string;
+    nickname?: string;
+    email?: string;
+    connectedAt: string;
+    expiresAt: string;
+  };
+}
+
+export const mpOAuthStatus = (s: Pick<Settings, 'apiBase' | 'apiKey'>) => api<MpOAuthStatus>(s, 'mp/oauth/status');
+
+export const mpOAuthStart = (s: Pick<Settings, 'apiBase' | 'apiKey'>, returnTo = '/') =>
+  api<{ url: string }>(s, 'mp/oauth/start', { method: 'POST', json: { returnTo } });
+
+export const mpOAuthDisconnect = (s: Pick<Settings, 'apiBase' | 'apiKey'>) =>
+  api<{ ok: true }>(s, 'mp/oauth/disconnect', { method: 'POST' });
