@@ -115,7 +115,15 @@ export function Pedir() {
     const c = new URLSearchParams(location.search).get('c') || localStorage.getItem(VOUCHER_KEY);
     if (c) lookup(c);
     const saved = localStorage.getItem(ORDER_KEY);
-    if (saved) call<Order>(`public/order?id=${saved}`).then(setOrder).catch(() => localStorage.removeItem(ORDER_KEY));
+    const fromLink = new URLSearchParams(location.search).has('c');
+    if (saved)
+      call<Order>(`public/order?id=${saved}`)
+        .then((o) => {
+          // entrando con un link de código, un pedido ya terminado no tapa el saldo (uno pendiente sí se muestra)
+          if (fromLink && o.status !== 'pending') localStorage.removeItem(ORDER_KEY);
+          else setOrder(o);
+        })
+        .catch(() => localStorage.removeItem(ORDER_KEY));
   }, []);
 
   // seguir el estado del pedido
@@ -279,8 +287,7 @@ export function Pedir() {
               <Gift size={18} /> Hola {voucher.name}
             </b>
             <span data-testid="voucher-left">
-              {' '}
-              · Te {voucher.remaining === 1 ? 'queda' : 'quedan'} {voucher.remaining} de {voucher.quota} consumiciones
+              Te {voucher.remaining === 1 ? 'queda' : 'quedan'} {voucher.remaining} de {voucher.quota} consumiciones
             </span>
             <button className="btn ghost small" onClick={leaveVoucher} data-testid="voucher-leave">
               Salir

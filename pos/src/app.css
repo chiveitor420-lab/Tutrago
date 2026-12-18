@@ -466,3 +466,7 @@ input[type='checkbox']:checked::after { transform: scale(1); }
 a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .search { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line-2); border-radius: 10px; padding: .45em .8em; min-width: 0; max-width: 220px; }
 .search:focus { outline: none; border-color: var(--accent); }
+/* en celular los botones de cortesía ocupan todo el ancho (no un tercio) */
+.pay-buttons .btn.pay-cortesia:only-child, .pay-buttons .courtesy-btn { grid-column: 1 / -1; }
+.courtesy-head > b { flex-basis: 100%; }
+.courtesy-head .btn { margin-left: auto; }
