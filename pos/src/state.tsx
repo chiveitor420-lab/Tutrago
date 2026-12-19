@@ -118,6 +118,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
       } catch {
         /* noop */
       }
+      // Auto-conexión por link (?key=...&code=A): activa nube y limpia la clave de la URL.
+      try {
+        const params = new URLSearchParams(location.search);
+        const urlKey = params.get('key')?.trim();
+        if (urlKey) {
+          const cur = await store.loadSettings();
+          const urlCode = params.get('code')?.trim().toUpperCase().slice(0, 2);
+          await store.saveSettings({
+            ...cur,
+            apiKey: urlKey,
+            cloudEnabled: true,
+            qrOrdersEnabled: true,
+            deviceCode: urlCode || cur.deviceCode || 'A',
+          });
+          params.delete('key');
+          params.delete('code');
+          const qs = params.toString();
+          history.replaceState(null, '', `${location.pathname}${qs ? `?${qs}` : ''}${location.hash}`);
+        }
+      } catch {
+        /* noop */
+      }
       await reload();
       setReady(true);
       const s = await store.loadSettings();

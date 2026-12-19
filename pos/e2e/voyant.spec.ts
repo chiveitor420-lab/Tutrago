@@ -60,3 +60,27 @@ test('franja horaria de promo Tardeo (19:00 habilitada, 22:00 bloqueada)', async
   await expect(page.getByTestId('cart-total')).toHaveText('$0');
   await expect(page.getByTestId('toast-info')).toContainText('18:00 a 21:00');
 });
+
+test('sin Gin en carta, stock precargado y nómina de 37 cortesías visible sin nube', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('user-admin').click();
+  await page.keyboard.type('1234');
+  await page.getByTestId('open-amount').fill('0');
+  await page.getByTestId('open-submit').click();
+
+  await expect(page.getByTestId('tile-gin-tonic')).toHaveCount(0);
+  await expect(page.getByTestId('tile-gin-soda')).toHaveCount(0);
+  await expect(page.getByTestId('tile-promo-tardeo-fernet')).toBeVisible();
+
+  await page.getByTestId('tab-stock').click();
+  await expect(page.getByTestId('left-fernet-branca-con-coca')).toHaveText('1020');
+  await expect(page.getByTestId('left-agua-mineral')).toHaveText('300');
+  await expect(page.getByTestId('left-coca-cola')).toHaveText('379');
+  await expect(page.getByTestId('depot-inventory')).toBeVisible();
+  await expect(page.getByTestId('depot-gin_blu_700')).toContainText('NO COMPRADO');
+
+  await page.getByTestId('tab-cortesias').click();
+  await expect(page.getByTestId('vouchers-table-local')).toBeVisible();
+  await expect(page.getByTestId('vouchers-table-local').locator('tbody tr')).toHaveCount(37);
+  await expect(page.getByTestId('cortesias')).toContainText('0 / 160');
+});

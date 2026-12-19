@@ -6,7 +6,8 @@ import type { SaleItem } from '../lib/types';
 import { api, type QrOrder } from '../lib/cloud';
 import { uid } from '../lib/db';
 import { money, time } from '../lib/format';
-import { ORGANIZERS_NOTE } from '../lib/voyant';
+import { loadAllSales } from '../lib/store';
+import { ORGANIZERS_NOTE, VOYANT_VOUCHERS } from '../lib/voyant';
 import { useApp } from '../state';
 
 /** Billetes argentinos para el "paga con". */
@@ -324,15 +325,59 @@ export function CourtesyModal({
   onAdmin: (name: string, adminName: string) => void;
   onClose: () => void;
 }) {
-  const { users } = useApp();
+  const { users, settings } = useApp();
   const [mode, setMode] = useState<'code' | 'admin'>(cloudOn ? 'code' : 'admin');
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
+  const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
   const [pinErr, setPinErr] = useState<string>();
+  const [cloudRoster, setCloudRoster] = useState<{ code: string; name: string; quota: number; used: number; active: boolean; allowedProductIds: string[]; note?: string }[]>([]);
+  const [localRoster, setLocalRoster] = useState<{ code: string; name: string; quota: number; used: number; active: boolean; allowedProductIds: string[]; note?: string }[]>([]);
   const units = items.reduce((a, i) => a + i.qty, 0);
   const list = items.reduce((a, i) => a + (i.unitPrice + (i.discount ?? 0)) * i.qty, 0);
+
+  useEffect(() => {
+    if (!cloudOn) return;
+    api<{ vouchers: typeof cloudRoster }>(settings, 'vouchers')
+      .then((r) => setCloudRoster(r.vouchers ?? []))
+      .catch(() => {});
+  }, [cloudOn, settings]);
+
+  useEffect(() => {
+    loadAllSales()
+      .then((sales) => {
+        const byCode = new Map<string, number>();
+        const byName = new Map<string, number>();
+        for (const s of sales) {
+          if (s.voided || s.method !== 'cortesia') continue;
+          const u = s.items.reduce((a, i) => a + i.qty, 0);
+          const c = s.courtesy?.code?.toUpperCase();
+          const n = s.courtesy?.name?.trim().toLowerCase();
+          if (c) byCode.set(c, (byCode.get(c) ?? 0) + u);
+          else if (n) byName.set(n, (byName.get(n) ?? 0) + u);
+        }
+        setLocalRoster(
+          VOYANT_VOUCHERS.map((d) => ({
+            code: d.code,
+            name: d.name,
+            quota: d.quota,
+            used: (byCode.get(d.code.toUpperCase()) ?? 0) + (byName.get(d.name.trim().toLowerCase()) ?? 0),
+            active: d.active,
+            allowedProductIds: d.allowedProductIds,
+            note: d.note,
+          }))
+        );
+      })
+      .catch(() => {});
+  }, []);
+
+  const pickList = (cloudOn && cloudRoster.length ? cloudRoster : localRoster).filter((v) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return v.active;
+    return `${v.name} ${v.code}`.toLowerCase().includes(q);
+  });
 
   const submitCode = async () => {
     if (!code.trim() || busy) return;
@@ -373,11 +418,39 @@ export function CourtesyModal({
                 value={code}
                 onChange={(e) => setCode(e.target.value.toUpperCase())}
                 onKeyDown={(e) => e.key === 'Enter' && submitCode()}
-                placeholder="Ej: MATEO-7K"
+                placeholder="Ej: MARTIN, TUGU, BAR1"
                 autoCapitalize="characters"
                 data-testid="courtesy-code"
               />
             </label>
+            <label className="field">
+              <span>Elegir rápido de la nómina (cupo restante)</span>
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar nombre o código…" />
+            </label>
+            <div className="courtesy-pick-list" data-testid="courtesy-pick-list">
+              {pickList.map((v) => {
+                const left = Math.max(0, v.quota - v.used);
+                const onlyCoca = v.allowedProductIds.length === 1 && v.allowedProductIds[0] === 'coca';
+                return (
+                  <button
+                    key={v.code}
+                    type="button"
+                    className={`courtesy-pick-row ${code === v.code ? 'on' : ''} ${left === 0 || !v.active ? 'muted' : ''}`}
+                    onClick={() => setCode(v.code)}
+                  >
+                    <span>
+                      <b>{v.name}</b> <small className="muted">{v.code}</small>
+                      {onlyCoca && <small className="tag">Solo Coca-Cola</small>}
+                      {!v.active && <small className="tag reserve-tag">RESERVA</small>}
+                    </span>
+                    <span className="num">
+                      {v.used}/{v.quota} <small className="muted">(quedan {left})</small>
+                    </span>
+                  </button>
+                );
+              })}
+              {!pickList.length && <p className="muted small">Sin coincidencias.</p>}
+            </div>
             {err && <div className="banner warn" data-testid="courtesy-error">{err}</div>}
             <button className="btn pay pay-cortesia huge" disabled={!code.trim() || busy} onClick={submitCode} data-testid="courtesy-code-ok">
               {busy ? 'Validando…' : 'Validar y entregar ($0)'}
@@ -389,6 +462,29 @@ export function CourtesyModal({
               <span>Para quién</span>
               <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Ej: Sonidista, DJ invitado" data-testid="courtesy-name" />
             </label>
+            <div className="courtesy-pick-list" data-testid="courtesy-pick-list-offline">
+              {pickList.map((v) => {
+                const left = Math.max(0, v.quota - v.used);
+                const onlyCoca = v.allowedProductIds.length === 1 && v.allowedProductIds[0] === 'coca';
+                return (
+                  <button
+                    key={v.code}
+                    type="button"
+                    className={`courtesy-pick-row ${name === v.name ? 'on' : ''} ${left === 0 || !v.active ? 'muted' : ''}`}
+                    onClick={() => setName(v.name)}
+                  >
+                    <span>
+                      <b>{v.name}</b> <small className="muted">{v.code}</small>
+                      {onlyCoca && <small className="tag">Solo Coca-Cola</small>}
+                      {!v.active && <small className="tag reserve-tag">RESERVA</small>}
+                    </span>
+                    <span className="num">
+                      {v.used}/{v.quota} <small className="muted">(quedan {left})</small>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
             {name.trim() ? (
               <>
                 <p>PIN de un administrador para autorizar:</p>

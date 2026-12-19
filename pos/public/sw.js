@@ -1,5 +1,5 @@
 // TuTrago POS service worker: deja la app usable sin Internet una vez cargada.
-const CACHE = 'tutrago-pos-v3';
+const CACHE = 'tutrago-pos-v4';
 self.addEventListener('install', (e) => {
   // precache del shell + los assets con hash que referencia index.html
   e.waitUntil(

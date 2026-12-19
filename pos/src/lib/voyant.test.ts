@@ -1,19 +1,34 @@
 import { describe, expect, it } from 'vitest';
-import { COURTESY_TOTAL, inHours, VOYANT_PRODUCTS, VOYANT_VOUCHERS } from './voyant';
+import { COURTESY_TOTAL, inHours, VOYANT_DEPOT_INVENTORY, VOYANT_PRODUCTS, VOYANT_STOCK, VOYANT_VOUCHERS } from './voyant';
 
 describe('voyant catalog', () => {
-  it('tiene 15 productos exactos y excluye combos eliminados', () => {
-    expect(VOYANT_PRODUCTS).toHaveLength(15);
+  it('tiene 13 productos exactos sin Gin y excluye combos eliminados', () => {
+    expect(VOYANT_PRODUCTS).toHaveLength(13);
     expect(VOYANT_PRODUCTS.find((p) => p.id === 'combo-madrugada')).toBeUndefined();
     expect(VOYANT_PRODUCTS.find((p) => p.id === 'promo-tardeo-fernet-vodka')).toBeUndefined();
+    expect(VOYANT_PRODUCTS.find((p) => p.id === 'gin-tonic')).toBeUndefined();
+    expect(VOYANT_PRODUCTS.find((p) => p.id === 'gin-soda')).toBeUndefined();
+    expect(VOYANT_PRODUCTS.find((p) => p.id === 'promo-tardeo-fernet-gin')).toBeUndefined();
+    expect(VOYANT_PRODUCTS.find((p) => p.id === 'promo-tardeo-fernet')).toMatchObject({ price: 24000, priceVaso: 18000, hours: '18:00-21:00' });
     expect(VOYANT_PRODUCTS.find((p) => p.id === 'vermut')).toMatchObject({ price: 13000, priceVaso: 10000 });
     expect(VOYANT_PRODUCTS.find((p) => p.id === 'last-call')?.available).toBe(false);
     expect(VOYANT_PRODUCTS.find((p) => p.id === 'vaso-merch')?.available).toBe(false);
   });
 
+  it('incluye stock oficial de 8 bebidas activas sin Gin e inventario de depósito', () => {
+    expect(Object.keys(VOYANT_STOCK)).toHaveLength(8);
+    expect(VOYANT_STOCK['Gin Tonic']).toBeUndefined();
+    expect(VOYANT_STOCK['Gin Soda']).toBeUndefined();
+    expect(VOYANT_STOCK['Fernet Branca con Coca'].count).toBe(1020);
+    expect(VOYANT_STOCK['Coca-Cola'].count).toBe(379);
+    expect(VOYANT_STOCK['Agua Mineral'].count).toBe(300);
+    expect(VOYANT_DEPOT_INVENTORY).toHaveLength(17);
+    expect(VOYANT_DEPOT_INVENTORY.find((d) => d.id === 'gin_blu_700')?.qty).toBe(0);
+  });
+
   it('respeta los descuentos oficiales por categoría', () => {
     const byId = (id: string) => VOYANT_PRODUCTS.find((p) => p.id === id)!;
-    for (const id of ['fernet', 'gin-tonic', 'gin-soda', 'vermut', 'vodka-speed', 'vodka-pomelo']) {
+    for (const id of ['fernet', 'vermut', 'vodka-speed', 'vodka-pomelo']) {
       expect(byId(id).price - byId(id).priceVaso!).toBe(3000);
     }
     for (const id of ['heineken', 'schneider', 'coca']) {

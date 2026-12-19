@@ -1,6 +1,6 @@
 import { getAll, getAllByIndex, kvGet, kvSet, put, reqP, tx, uid, STORES, type StoreName } from './db';
 import { seedProducts, seedUsers } from './seed';
-import { VOYANT_PRODUCTS, VOYANT_STOCK } from './voyant';
+import { VOYANT_DEPOT_INVENTORY, VOYANT_PRODUCTS, VOYANT_STOCK, type DepotItem } from './voyant';
 import {
   DEFAULT_SETTINGS,
   type Counted,
@@ -17,17 +17,75 @@ import {
   type User,
 } from './types';
 
-/** Carga carta, usuarios y configuración la primera vez que se abre la app. */
+const SEED_REV = 2;
+const GIN_PRODUCT_IDS = new Set(['gin-tonic', 'gin-soda', 'promo-tardeo-fernet-gin']);
+const GIN_STOCK_KEYS = ['Gin Tonic', 'Gin Soda'];
+
+function buildInitialStock(now = new Date().toISOString()): Record<string, StockEntry> {
+  const out: Record<string, StockEntry> = {};
+  for (const [item, e] of Object.entries(VOYANT_STOCK)) {
+    out[item] = { count: e.count, alert: e.alert, setAt: now };
+  }
+  return out;
+}
+
+/** Carga carta, usuarios, stock e inventario inicial; migra revisiones previas (baja de Gin). */
 export async function ensureSeeded(): Promise<void> {
   const seeded = await kvGet<boolean>('seeded');
-  if (seeded) return;
-  await tx(['kv', 'users', 'products'], 'readwrite', async (t) => {
-    for (const u of seedUsers()) t.objectStore('users').put(u);
-    for (const p of seedProducts()) t.objectStore('products').put(p);
-    t.objectStore('kv').put({ key: 'settings', value: DEFAULT_SETTINGS });
-    t.objectStore('kv').put({ key: 'nextTicket', value: 1 });
-    t.objectStore('kv').put({ key: 'nextShift', value: 1 });
-    t.objectStore('kv').put({ key: 'seeded', value: true });
+  const now = new Date().toISOString();
+  if (!seeded) {
+    await tx(['kv', 'users', 'products'], 'readwrite', async (t) => {
+      for (const u of seedUsers()) t.objectStore('users').put(u);
+      for (const p of seedProducts()) t.objectStore('products').put(p);
+      const kv = t.objectStore('kv');
+      kv.put({ key: 'settings', value: DEFAULT_SETTINGS });
+      kv.put({ key: 'nextTicket', value: 1 });
+      kv.put({ key: 'nextShift', value: 1 });
+      kv.put({ key: 'stock', value: buildInitialStock(now) });
+      kv.put({ key: 'depotStock', value: structuredClone(VOYANT_DEPOT_INVENTORY) });
+      kv.put({ key: 'seedRev', value: SEED_REV });
+      kv.put({ key: 'seeded', value: true });
+    });
+    return;
+  }
+
+  const rev = (await kvGet<number>('seedRev')) ?? 0;
+  if (rev >= SEED_REV) return;
+
+  await tx(['kv', 'products'], 'readwrite', async (t) => {
+    const pos = t.objectStore('products');
+    const existing = (await reqP(pos.getAll())) as Product[];
+    for (const p of existing) {
+      if (GIN_PRODUCT_IDS.has(p.id)) {
+        pos.put({ ...p, deleted: true, available: false });
+      }
+    }
+    const promoFernet = VOYANT_PRODUCTS.find((p) => p.id === 'promo-tardeo-fernet');
+    if (promoFernet && !existing.some((p) => p.id === 'promo-tardeo-fernet')) {
+      pos.put(structuredClone(promoFernet));
+    }
+
+    const kv = t.objectStore('kv');
+    const stRow = (await reqP(kv.get('stock'))) as { value?: Record<string, StockEntry> } | undefined;
+    const curStock = stRow?.value;
+    if (!curStock || Object.keys(curStock).length === 0) {
+      kv.put({ key: 'stock', value: buildInitialStock(now) });
+    } else {
+      const nextStock: Record<string, StockEntry> = { ...curStock };
+      for (const k of GIN_STOCK_KEYS) delete nextStock[k];
+      for (const k of ['Fernet Branca con Coca', 'Coca-Cola']) {
+        if (!nextStock[k] && VOYANT_STOCK[k]) {
+          nextStock[k] = { count: VOYANT_STOCK[k].count, alert: VOYANT_STOCK[k].alert, setAt: now };
+        }
+      }
+      kv.put({ key: 'stock', value: nextStock });
+    }
+
+    const depotRow = (await reqP(kv.get('depotStock'))) as { value?: DepotItem[] } | undefined;
+    if (!depotRow?.value || depotRow.value.length === 0) {
+      kv.put({ key: 'depotStock', value: structuredClone(VOYANT_DEPOT_INVENTORY) });
+    }
+    kv.put({ key: 'seedRev', value: SEED_REV });
   });
 }
 
@@ -444,13 +502,28 @@ export async function applyVoyantCatalog(): Promise<void> {
   });
 }
 
-/** Carga el stock inicial oficial de Voyant Groove Vol. 4 (sobrescribe las claves incluidas con fecha actual). */
+/** Carga el stock inicial oficial de Voyant Groove Vol. 4 sin Gin (limpia claves viejas de Gin). */
 export async function applyVoyantStock(): Promise<void> {
   const current = await loadStock();
   const now = new Date().toISOString();
   const next: Record<string, StockEntry> = { ...current };
+  for (const k of GIN_STOCK_KEYS) delete next[k];
   for (const [item, e] of Object.entries(VOYANT_STOCK)) {
     next[item] = { count: e.count, alert: e.alert, setAt: now };
   }
   await kvSet('stock', next);
+  await kvSet('depotStock', structuredClone(VOYANT_DEPOT_INVENTORY));
+}
+
+export async function loadDepotStock(): Promise<DepotItem[]> {
+  const cur = await kvGet<DepotItem[]>('depotStock');
+  if (!cur || !cur.length) return structuredClone(VOYANT_DEPOT_INVENTORY);
+  return cur;
+}
+
+export async function saveDepotItem(id: string, qty: number): Promise<DepotItem[]> {
+  const list = await loadDepotStock();
+  const next = list.map((it) => (it.id === id ? { ...it, qty: Math.max(0, Math.round(qty)) } : it));
+  await kvSet('depotStock', next);
+  return next;
 }

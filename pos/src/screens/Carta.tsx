@@ -69,7 +69,9 @@ export function Carta() {
                 if (cloudOn) await publishCatalog();
                 toast({
                   kind: 'ok',
-                  text: cloudOn ? 'Carta Voyant aplicada: 11 productos + 4 promos' : 'Carta Voyant aplicada: 11 productos + 4 promos (sólo en esta caja)',
+                  text: cloudOn
+                    ? 'Carta Voyant aplicada (sin Gin): 9 productos + 4 promos'
+                    : 'Carta Voyant aplicada (sin Gin): 9 productos + 4 promos (sólo en esta caja)',
                 });
               }}
             >

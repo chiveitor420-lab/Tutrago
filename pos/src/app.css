@@ -513,3 +513,9 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .pedir-vaso-note { font-size: .78rem; color: var(--muted); }
 .voyant-rules { margin: 4px 0 8px; padding-left: 18px; color: var(--muted); font-size: .88rem; display: flex; flex-direction: column; gap: 4px; }
 .tarifa-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px; }
+.courtesy-pick-list { display: flex; flex-direction: column; gap: 4px; max-height: 200px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 6px; background: var(--bg); }
+.courtesy-pick-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; font: inherit; font-size: .86rem; text-align: left; color: var(--text); background: var(--surface); border: 1px solid transparent; border-radius: 8px; padding: 7px 10px; cursor: pointer; }
+.courtesy-pick-row:hover { background: var(--surface-2); border-color: var(--line-2); }
+.courtesy-pick-row.on { background: color-mix(in srgb, var(--accent) 16%, var(--surface)); border-color: var(--accent); }
+.courtesy-pick-row .num { font-family: var(--mono); white-space: nowrap; }
+.courtesy-pick-row .tag { margin-left: 6px; }

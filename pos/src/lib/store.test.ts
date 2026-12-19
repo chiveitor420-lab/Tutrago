@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { resetDbHandle } from './db';
 import {
-  addMovement, cartLineKey, closeShift, courtesyItems, createSale, ensureSeeded, exportAll, importAll, loadProducts, loadShiftData, loadUsers,
+  addMovement, cartLineKey, closeShift, courtesyItems, createSale, ensureSeeded, exportAll, importAll, loadDepotStock, loadProducts, loadShiftData, loadStock, loadUsers,
   nextTicketNo, openShift, resolveCart, stockRemaining, voidSale, wipeAll,
 } from './store';
 import { summarize, diff } from './report';
@@ -17,18 +17,28 @@ beforeEach(async () => {
 });
 
 describe('seed', () => {
-  it('carga usuarios y la carta definitiva Voyant', async () => {
+  it('carga usuarios, carta definitiva Voyant sin Gin y stock inicial', async () => {
     const users = await loadUsers();
     expect(users.map((u) => u.role).sort()).toEqual(['admin', 'cajero']);
     const products = await loadProducts();
-    expect(products).toHaveLength(15);
+    expect(products).toHaveLength(13);
+    expect(products.find((p) => p.id === 'gin-tonic')).toBeUndefined();
+    expect(products.find((p) => p.id === 'gin-soda')).toBeUndefined();
     expect(products.find((p) => p.id === 'fernet')?.price).toBe(14000);
     expect(products.find((p) => p.id === 'fernet')?.priceVaso).toBe(11000);
     expect(products.find((p) => p.id === 'vermut')?.price).toBe(13000);
     expect(products.find((p) => p.id === 'vermut')?.priceVaso).toBe(10000);
     expect(products.find((p) => p.id === 'last-call')?.price).toBe(11000);
+    const st = await loadStock();
+    expect(Object.keys(st)).toHaveLength(8);
+    expect(st['Fernet Branca con Coca'].count).toBe(1020);
+    expect(st['Agua Mineral'].count).toBe(300);
+    expect(st['Gin Tonic']).toBeUndefined();
+    const depot = await loadDepotStock();
+    expect(depot).toHaveLength(17);
+    expect(depot.find((d) => d.id === 'gin_blu_700')?.qty).toBe(0);
     await ensureSeeded(); // idempotente
-    expect(await loadProducts()).toHaveLength(15);
+    expect(await loadProducts()).toHaveLength(13);
   });
 });
 
@@ -92,10 +102,10 @@ describe('turno completo', () => {
     const items1 = resolveCart([{ key: 'a', productId: 'fernet', qty: 2 }, { key: 'b', productId: 'schneider', qty: 1 }], products);
     const s1 = await createSale(shift.id, items1, 'efectivo', cajero, 'Juan');
     expect(s1.total).toBe(36500);
-    const items2 = resolveCart([{ key: 'c', productId: 'promo-tardeo-fernet-gin', qty: 1, variantLabel: 'Fernet + Gin Tonic' }], products);
+    const items2 = resolveCart([{ key: 'c', productId: 'promo-tardeo-fernet', qty: 1 }], products);
     const s2 = await createSale(shift.id, items2, 'mp', cajero, 'Juan');
     const s3 = await createSale(shift.id, resolveCart([{ key: 'd', productId: 'last-call', qty: 2 }], products), 'tarjeta', cajero, 'Juan');
-    const s4 = await createSale(shift.id, resolveCart([{ key: 'e', productId: 'gin-tonic', qty: 1 }], products), 'efectivo', cajero, 'Juan');
+    const s4 = await createSale(shift.id, resolveCart([{ key: 'e', productId: 'vodka-speed', qty: 1 }], products), 'efectivo', cajero, 'Juan');
     expect([s1, s2, s3, s4].map((s) => s.ticketNo)).toEqual([1, 2, 3, 4]);
 
     await expect(voidSale(s4.id, '  ', 'Juan')).rejects.toThrow(/motivo/);
@@ -109,13 +119,13 @@ describe('turno completo', () => {
     const sum = summarize(shift, sales, movements);
     expect(sum.salesCount).toBe(3);
     expect(sum.voidedCount).toBe(1);
-    expect(sum.voidedAmount).toBe(15000);
+    expect(sum.voidedAmount).toBe(13000);
     expect(sum.byMethod.efectivo.amount).toBe(36500);
     expect(sum.byMethod.mp.amount).toBe(24000);
     expect(sum.byMethod.tarjeta.amount).toBe(22000);
     expect(sum.expected.efectivo).toBe(50000 + 36500 + 2000 - 8000);
     const items = Object.fromEntries(sum.byItem.map((i) => [i.item, i.qty]));
-    expect(items).toEqual({ 'Cerveza Schneider': 5, 'Fernet Branca con Coca': 3, 'Gin Tonic': 1 });
+    expect(items).toEqual({ 'Cerveza Schneider': 5, 'Fernet Branca con Coca': 4 });
 
     const closed = await closeShift(shift.id, { efectivo: 80000, mp: 24000, tarjeta: 22000 }, admin, '');
     expect(diff(closed.counted!, sum.expected)).toEqual({ efectivo: -500, mp: 0, tarjeta: 0 });

@@ -22,7 +22,23 @@ const LS = 'tt-panel';
  * Sólo lectura. Pide la clave de caja.
  */
 export function Panel() {
-  const saved = JSON.parse(localStorage.getItem(LS) ?? '{}');
+  const saved = useMemo(() => {
+    try {
+      const params = new URLSearchParams(location.search);
+      const urlKey = params.get('key')?.trim();
+      if (urlKey) {
+        const next = { apiBase: '', apiKey: urlKey };
+        localStorage.setItem(LS, JSON.stringify(next));
+        params.delete('key');
+        const qs = params.toString();
+        history.replaceState(null, '', `${location.pathname}${qs ? `?${qs}` : ''}${location.hash}`);
+        return next;
+      }
+      return JSON.parse(localStorage.getItem(LS) ?? '{}');
+    } catch {
+      return {};
+    }
+  }, []);
   const [cfg, setCfg] = useState<{ apiBase: string; apiKey: string }>({ apiBase: saved.apiBase ?? '', apiKey: saved.apiKey ?? '' });
   const [authed, setAuthed] = useState(!!saved.apiKey);
   const [data, setData] = useState<{ sales: Map<string, Sale>; movements: Map<string, Movement>; shifts: Map<string, Shift>; devices: any[] }>({

@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { applyVoyantStock, removeStock, setStock, stockItems } from '../lib/store';
+import { useEffect, useMemo, useState } from 'react';
+import { applyVoyantStock, loadDepotStock, removeStock, saveDepotItem, setStock, stockItems } from '../lib/store';
+import type { DepotItem } from '../lib/voyant';
 import { useApp } from '../state';
 
 /**
@@ -10,6 +11,12 @@ import { useApp } from '../state';
 export function Stock() {
   const { products, stock, remaining, user, reload, toast } = useApp();
   const isAdmin = user?.role === 'admin';
+  const [depot, setDepot] = useState<DepotItem[]>([]);
+
+  useEffect(() => {
+    loadDepotStock().then(setDepot).catch(() => {});
+  }, []);
+
   const items = useMemo(() => {
     const set = new Set([...stockItems(products), ...Object.keys(stock)]);
     return [...set].sort((a, b) => {
@@ -28,10 +35,11 @@ export function Stock() {
             className="btn primary"
             data-testid="apply-voyant-stock"
             onClick={async () => {
-              if (!confirm('Hacelo en UNA sola caja (la principal): el panel suma el stock de todas. ¿Cargar el stock inicial oficial de Voyant?')) return;
+              if (!confirm('Hacelo en UNA sola caja (la principal): el panel suma el stock de todas. ¿Cargar el stock inicial oficial de Voyant (sin Gin)?')) return;
               await applyVoyantStock();
+              setDepot(await loadDepotStock());
               await reload();
-              toast({ kind: 'ok', text: 'Stock inicial Voyant cargado (Agua 300, Gin Tonic 270, Gin Soda 360…)' });
+              toast({ kind: 'ok', text: 'Stock inicial Voyant cargado (sin Gin): Fernet 1.020, Coca 379, Agua 300, Carpano 180…' });
             }}
           >
             Cargar stock inicial Voyant
@@ -76,7 +84,70 @@ export function Stock() {
           </tbody>
         </table>
       </div>
+
+      <div className="card" data-testid="depot-inventory">
+        <h3>Inventario físico de bultos e insumos (Apertura 19D)</h3>
+        <p className="small muted">Referencia consolidada de compra real y depósito (Gin dado de baja). Los cambios se guardan en esta caja.</p>
+        <table className="table stock">
+          <thead>
+            <tr>
+              <th>Insumo</th>
+              <th className="num">Cantidad</th>
+              <th>Unidad</th>
+              <th>Notas</th>
+              {isAdmin && <th></th>}
+            </tr>
+          </thead>
+          <tbody>
+            {depot.map((d) => (
+              <DepotRow
+                key={d.id + '-' + d.qty}
+                item={d}
+                isAdmin={isAdmin}
+                onSave={async (qty) => {
+                  const next = await saveDepotItem(d.id, qty);
+                  setDepot(next);
+                  toast({ kind: 'ok', text: `${d.name}: ${qty} ${d.unit}` });
+                }}
+              />
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
+  );
+}
+
+function DepotRow({ item, isAdmin, onSave }: { item: DepotItem; isAdmin: boolean; onSave: (qty: number) => void }) {
+  const [val, setVal] = useState(String(item.qty));
+  const tone = item.qty === 0 ? 'bad' : item.id === 'agua_500' && item.qty < 220 ? 'warn' : '';
+  return (
+    <tr className={item.qty === 0 ? 'out' : ''} data-testid={`depot-${item.id}`}>
+      <td>
+        <b>{item.name}</b>
+        <div className="small muted">{item.presentation}</div>
+      </td>
+      <td className={`num big ${tone}`} data-label="Cantidad">
+        {isAdmin ? (
+          <input className="mini" inputMode="numeric" value={val} onChange={(e) => setVal(e.target.value.replace(/\D/g, ''))} />
+        ) : (
+          item.qty
+        )}
+      </td>
+      <td className="muted" data-label="Unidad">
+        {item.unit}
+      </td>
+      <td className="small muted" data-label="Notas">
+        {item.note}
+      </td>
+      {isAdmin && (
+        <td className="actions-cell">
+          <button className="btn small primary" disabled={val === '' || Number(val) === item.qty} onClick={() => onSave(Number(val))}>
+            Guardar
+          </button>
+        </td>
+      )}
+    </tr>
   );
 }
 

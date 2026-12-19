@@ -59,8 +59,6 @@ function buildCatalog(): Product[] {
 
   return [
     p('fernet', 'Fernet Branca con Coca', 'Vaso 500cc', 'tragos', 14000, { priceVaso: 11000 }),
-    p('gin-tonic', 'Gin Tonic', '500cc', 'tragos', 15000, { priceVaso: 12000 }),
-    p('gin-soda', 'Gin Soda', '500cc', 'tragos', 15000, { priceVaso: 12000 }),
     p('vermut', 'Vermut Carpano con Soda', '500cc', 'tragos', 13000, { priceVaso: 10000 }),
     p('vodka-speed', 'Vodka Skyy + Speed', '500cc', 'tragos', 13000, { priceVaso: 10000 }),
     p('vodka-pomelo', 'Vodka Skyy + Pomelo', '500cc', 'tragos', 11500, { priceVaso: 8500 }),
@@ -74,35 +72,10 @@ function buildCatalog(): Product[] {
       hours: '18:00-21:00',
       variants: self('Vermut Carpano con Soda', 2),
     }),
-    p('promo-tardeo-fernet-gin', 'Tardeo: 2x Fernet o Gin', '18 a 21 hs', 'promos', 24000, {
+    p('promo-tardeo-fernet', 'Tardeo: 2x Fernet', '18 a 21 hs', 'promos', 24000, {
       priceVaso: 18000,
       hours: '18:00-21:00',
-      variants: [
-        { label: '2 Fernet', components: [{ item: 'Fernet Branca con Coca', qty: 2 }] },
-        {
-          label: 'Fernet + Gin Tonic',
-          components: [
-            { item: 'Fernet Branca con Coca', qty: 1 },
-            { item: 'Gin Tonic', qty: 1 },
-          ],
-        },
-        {
-          label: 'Fernet + Gin Soda',
-          components: [
-            { item: 'Fernet Branca con Coca', qty: 1 },
-            { item: 'Gin Soda', qty: 1 },
-          ],
-        },
-        { label: '2 Gin Tonic', components: [{ item: 'Gin Tonic', qty: 2 }] },
-        { label: '2 Gin Soda', components: [{ item: 'Gin Soda', qty: 2 }] },
-        {
-          label: 'Gin Tonic + Gin Soda',
-          components: [
-            { item: 'Gin Tonic', qty: 1 },
-            { item: 'Gin Soda', qty: 1 },
-          ],
-        },
-      ],
+      variants: self('Fernet Branca con Coca', 2),
     }),
     p('promo-tardeo-schneider', 'Tardeo: 2x Schneider', '18 a 21 hs', 'promos', 15000, {
       priceVaso: 12000,
@@ -121,15 +94,46 @@ function buildCatalog(): Product[] {
 export const VOYANT_PRODUCTS: Product[] = buildCatalog();
 
 export const VOYANT_STOCK: Record<string, { count: number; alert: number }> = {
-  'Gin Tonic': { count: 270, alert: 50 },
-  'Gin Soda': { count: 360, alert: 50 },
+  'Fernet Branca con Coca': { count: 1020, alert: 100 },
   'Vermut Carpano con Soda': { count: 180, alert: 30 },
   'Vodka Skyy + Speed': { count: 192, alert: 48 },
   'Vodka Skyy + Pomelo': { count: 135, alert: 24 },
   'Cerveza Heineken': { count: 192, alert: 24 },
   'Cerveza Schneider': { count: 96, alert: 12 },
+  'Coca-Cola': { count: 379, alert: 50 },
   'Agua Mineral': { count: 300, alert: 220 },
 };
+
+export interface DepotItem {
+  id: string;
+  name: string;
+  presentation: string;
+  qty: number;
+  unit: string;
+  unitCostArs: number;
+  note: string;
+}
+
+/** Inventario físico consolidado de bultos e insumos (Apertura 19D, sin Gin). */
+export const VOYANT_DEPOT_INVENTORY: DepotItem[] = [
+  { id: 'fernet_branca_750', name: 'Fernet Branca 750ml', presentation: '11 cajas x12 + 4 sueltas · 102 L', qty: 136, unit: 'bot.', unitCostArs: 13945.34, note: 'Rinde 1.020 vasos (100 ml)' },
+  { id: 'carpano_rosso_1000', name: 'Vermut Carpano Rosso 1L', presentation: '3 cajas x6 · 18 L', qty: 18, unit: 'bot.', unitCostArs: 4823.86, note: 'Rinde 180 vasos (100 ml)' },
+  { id: 'vodka_skyy_750', name: 'Vodka Skyy 750ml', presentation: '4 cajas x6 · 18 L', qty: 24, unit: 'bot.', unitCostArs: 7455.0, note: '300 dosis compartidas Speed/Pomelo' },
+  { id: 'heineken_473', name: 'Cerveza Heineken 473ml', presentation: '8 packs x24', qty: 192, unit: 'latas', unitCostArs: 2165.63, note: 'Pagado · Wydler' },
+  { id: 'schneider_473', name: 'Cerveza Schneider 473ml', presentation: '4 packs x24 (Sáb AM)', qty: 96, unit: 'latas', unitCostArs: 1333.33, note: 'Editable según compra final' },
+  { id: 'coca_cola_2250', name: 'Coca-Cola 2.25L', presentation: '26 packs x6 · 351 L', qty: 156, unit: 'bot.', unitCostArs: 4406.41, note: 'Fernet + 379 vasos Coca 500cc' },
+  { id: 'speed_xl_473', name: 'Speed Energizante XL 473ml', presentation: '4 packs x24', qty: 96, unit: 'latas', unitCostArs: 1008.33, note: 'Rinde 192 vasos (1/2 lata)' },
+  { id: 'pomelo_manaos_2250', name: 'Gaseosa Pomelo Manaos 2.25L', presentation: '2 packs x6 · 27 L', qty: 12, unit: 'bot.', unitCostArs: 1363.33, note: 'Rinde 135 vasos (200 ml)' },
+  { id: 'soda_2000', name: 'Soda 2L (Manaos + Simes)', presentation: '18 pagadas + 18 Sáb AM · 72 L', qty: 36, unit: 'bot.', unitCostArs: 1191.67, note: '100% liberada para Carpano (sin Gin Soda)' },
+  { id: 'agua_500', name: 'Agua Mineral 500ml', presentation: '25 packs x12', qty: 300, unit: 'bot.', unitCostArs: 582.0, note: 'CRÍTICO: bloqueo cortesías si < 200 u.' },
+  { id: 'bidones_staff_6l', name: 'Bidones Agua Staff 6L', presentation: '3 bidones · 18 L', qty: 3, unit: 'bidones', unitCostArs: 3000.0, note: 'Exclusivo hidratación interna Staff/Artistas' },
+  { id: 'tonica_manaos_2250', name: 'Agua Tónica Manaos 2.25L', presentation: '4 packs x6 · 54 L', qty: 24, unit: 'bot.', unitCostArs: 1363.33, note: 'En resguardo depósito (sin Gin en carta)' },
+  { id: 'freixenet_bonificado', name: 'Espumante Freixenet (Bonif. MDB)', presentation: '2 cajas x6', qty: 12, unit: 'bot.', unitCostArs: 0.0, note: 'Fuera de carta · verificar físico' },
+  { id: 'vasos_500cc', name: 'Vasos Cristal Descartables 500cc', presentation: 'Pack mayorista MeLi', qty: 1200, unit: 'u.', unitCostArs: 79.17, note: 'Incentivar recarga en Vaso Voyant' },
+  { id: 'hielo_alan', name: 'Hielo Rolos / Escamas (Hielo Alan)', presentation: '16 Rolos 15kg + 4 Escamas 18kg · 312 kg', qty: 20, unit: 'bolsas', unitCostArs: 8000.0, note: 'Refuerzo Tel: 11 2581-7777 (Piñeyro)' },
+  { id: 'citricos_garnish', name: 'Cítricos Garnish (Limón + Naranja)', presentation: '4 kg limón + 3 kg naranja', qty: 7, unit: 'kg', unitCostArs: 2142.86, note: 'Verdulería Sáb AM (Carpano)' },
+  { id: 'gin_blu_700', name: 'Gin Blu 700ml', presentation: 'NO COMPRADO', qty: 0, unit: 'bot.', unitCostArs: 0.0, note: 'Bebidas con Gin dadas de baja de la carta' },
+];
 
 /** Lista rápida: "Nombre, Cantidad[, CÓDIGO]" por renglón (también acepta tab o punto y coma). */
 export function parseBulk(text: string): { name: string; quota: number; code?: string }[] {

@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Stat } from '../components/ui';
 import { api } from '../lib/cloud';
 import { money, time } from '../lib/format';
-import { CATEGORIES } from '../lib/types';
+import { loadAllSales } from '../lib/store';
+import { CATEGORIES, type Sale } from '../lib/types';
 import { COURTESY_TOTAL, ORGANIZERS_NOTE, parseBulk, VOYANT_VOUCHERS } from '../lib/voyant';
 import { useApp } from '../state';
 
@@ -65,6 +66,11 @@ export function Cortesias() {
   const [promos, setPromos] = useState(false);
   const [bulk, setBulk] = useState('');
   const [applyingNomina, setApplyingNomina] = useState(false);
+  const [localSales, setLocalSales] = useState<Sale[]>([]);
+
+  useEffect(() => {
+    loadAllSales().then(setLocalSales).catch(() => {});
+  }, [cloudOn]);
 
   const load = useCallback(async () => {
     try {
@@ -209,18 +215,107 @@ export function Cortesias() {
     }
   };
 
-  if (!cloudOn)
+  const localSummary = useMemo(() => {
+    const byCode = new Map<string, number>();
+    const byName = new Map<string, number>();
+    let totalUnits = 0;
+    let totalListValue = 0;
+    for (const s of localSales) {
+      if (s.voided || s.method !== 'cortesia') continue;
+      const units = s.items.reduce((a, i) => a + i.qty, 0);
+      const lv = s.items.reduce((a, i) => a + (i.listPrice ?? i.unitPrice) * i.qty, 0);
+      totalUnits += units;
+      totalListValue += lv;
+      const c = s.courtesy?.code?.toUpperCase();
+      const n = s.courtesy?.name?.trim().toLowerCase();
+      if (c) byCode.set(c, (byCode.get(c) ?? 0) + units);
+      else if (n) byName.set(n, (byName.get(n) ?? 0) + units);
+    }
+    const rows = VOYANT_VOUCHERS.map((d) => {
+      const used = (byCode.get(d.code.toUpperCase()) ?? 0) + (byName.get(d.name.trim().toLowerCase()) ?? 0);
+      return { ...d, used };
+    });
+    return { rows, totalUnits, totalListValue };
+  }, [localSales]);
+
+  if (!cloudOn) {
+    const filteredLocal = localSummary.rows.filter((v) => !q || `${v.name} ${v.code}`.toLowerCase().includes(q.toLowerCase()));
     return (
-      <div className="page">
+      <div className="page" data-testid="cortesias">
         <div className="page-head">
-          <h1>Cortesías</h1>
+          <h1>
+            Cortesías <span className="muted">· nómina local (sin nube)</span>
+          </h1>
+          <button className="btn primary" onClick={() => setView('ajustes')}>
+            Conectar Nube
+          </button>
         </div>
-        <div className="banner warn">Las consumiciones digitales usan la nube. Activá "Sincronizar con la nube" en Ajustes.</div>
-        <button className="btn primary big" onClick={() => setView('ajustes')}>
-          Ir a Ajustes
-        </button>
+        <div className="banner warn">
+          Las consumiciones digitales se sincronizan con la nube. Activá "Sincronizar con la nube" en Ajustes para compartir el conteo entre cajas y habilitar pedidos desde el celular. Abajo ves el conteo local de esta caja sobre la nómina oficial.
+        </div>
+
+        <div className="card courtesy-card">
+          <h3>Resumen local · 37 códigos · {COURTESY_TOTAL} consumiciones</h3>
+          <div className="stats">
+            <Stat label="Usadas (esta caja)" value={`${localSummary.totalUnits} / ${COURTESY_TOTAL}`} sub="actualiza con cortesías locales" tone="courtesy" />
+            <Stat label="Valor a precio de carta" value={money(localSummary.totalListValue)} sub="no suma a la recaudación" />
+            <Stat label="Restantes" value={String(Math.max(0, COURTESY_TOTAL - localSummary.totalUnits))} sub="25 activos · 12 VIP en reserva" />
+          </div>
+          <div className={`meter ${localSummary.totalUnits >= COURTESY_TOTAL ? 'full' : ''}`}>
+            <span style={{ width: `${Math.min(100, (localSummary.totalUnits / COURTESY_TOTAL) * 100)}%` }} />
+          </div>
+          <ul className="voyant-rules">
+            <li>Todas las <b>Promos 2x</b> quedan excluidas del canje (1 consumición = 1 bebida individual).</li>
+            <li><b>BAR1, BAR2, CAJA1, PUERTA</b> (12 cupos): sólo <b>Coca-Cola Vaso 500cc</b> (sin alcohol ni Agua Mineral).</li>
+            <li><b>VIP01 a VIP12</b> (24 cupos): en <b>RESERVA</b> y sin Agua Mineral.</li>
+            <li>{ORGANIZERS_NOTE}</li>
+          </ul>
+        </div>
+
+        <div className="card">
+          <div className="page-head">
+            <h3>Personas y códigos ({VOYANT_VOUCHERS.length})</h3>
+            <input className="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar" />
+          </div>
+          <table className="table vouchers-table" data-testid="vouchers-table-local">
+            <tbody>
+              {filteredLocal.map((v) => (
+                <tr key={v.code} className={v.active ? '' : 'paused'} data-testid={`voucher-local-${v.code}`}>
+                  <td>
+                    <b>{v.name}</b>
+                    {v.note && (
+                      <span className={`tag ${!v.active && v.note.startsWith('RESERVA') ? 'reserve-tag' : ''}`}>
+                        {!v.active && v.note.startsWith('RESERVA') ? 'RESERVA' : v.note}
+                      </span>
+                    )}
+                    <div className="small muted">
+                      {allowedText({
+                        id: v.code,
+                        name: v.name,
+                        code: v.code,
+                        quota: v.quota,
+                        used: v.used,
+                        active: v.active,
+                        allowedCategories: v.allowedCategories,
+                        allowedProductIds: v.allowedProductIds,
+                        allowPromos: false,
+                        listValue: 0,
+                      })}
+                    </div>
+                  </td>
+                  <td className="code">{v.code}</td>
+                  <td className="num big">
+                    {v.used}/{v.quota}
+                  </td>
+                  <td className="small muted num">quedan {Math.max(0, v.quota - v.used)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     );
+  }
 
   const vouchers = (data?.vouchers ?? []).filter((v) => !q || `${v.name} ${v.code}`.toLowerCase().includes(q.toLowerCase()));
   const cap = data?.config.globalMax ?? null;
