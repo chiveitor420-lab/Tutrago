@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { PinPad } from '../components/ui';
+import { ORGANIZERS } from '../lib/voyant';
 import { useApp } from '../state';
 import type { User } from '../lib/types';
 
@@ -27,6 +28,9 @@ export function Login() {
                   <span>
                     <b>{u.name}</b>
                     <small>{u.role === 'admin' ? 'Admin / Organizador' : 'Cajero / Barra'}</small>
+                    {u.role === 'admin' && (
+                      <small className="muted">Sólo {ORGANIZERS.slice(0, -1).join(', ')} y {ORGANIZERS[ORGANIZERS.length - 1]}</small>
+                    )}
                   </span>
                   <ChevronRight className="ic" size={18} />
                 </button>

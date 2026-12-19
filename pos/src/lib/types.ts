@@ -1,6 +1,13 @@
 export type Role = 'admin' | 'cajero';
 export type PayMethod = 'efectivo' | 'mp' | 'tarjeta';
-export type Category = 'tragos' | 'cervezas' | 'sinalcohol' | 'promos';
+export type Category = 'tragos' | 'cervezas' | 'sinalcohol' | 'promos' | 'extras';
+export type Tarifa = 'general' | 'vaso_voyant';
+export type SaleTarifa = Tarifa | 'mixta';
+
+export const TARIFA_LABEL: Record<Tarifa, string> = {
+  general: 'GENERAL (FREE)',
+  vaso_voyant: 'CON VASO / STAFF',
+};
 
 /** Medio con el que se registra una venta: los de cobro + cortesía ($0, no suma a caja). */
 export type SaleMethod = PayMethod | 'cortesia';
@@ -10,6 +17,7 @@ export const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'cervezas', label: 'Cervezas' },
   { id: 'sinalcohol', label: 'Sin Alcohol' },
   { id: 'promos', label: 'Promos' },
+  { id: 'extras', label: 'Extras' },
 ];
 
 export const PAY_METHODS: { id: PayMethod; label: string; short: string }[] = [
@@ -52,6 +60,10 @@ export interface Product {
   detail?: string;
   category: Category;
   price: number; // ARS enteros
+  /** Precio con Vaso Voyant o pulsera Staff/Anticipada (undefined = sin beneficio). */
+  priceVaso?: number;
+  /** Franja horaria opcional "HH:MM-HH:MM" (vacío = siempre disponible). */
+  hours?: string;
   available: boolean;
   sort: number;
   /** Vacío = el producto cuenta como 1 unidad de sí mismo. */
@@ -68,6 +80,10 @@ export interface SaleItem {
   components: Component[]; // por unidad
   /** Cortesías: precio de carta (unitPrice queda en 0). */
   listPrice?: number;
+  /** Tarifa aplicada a la línea (no aplica a cortesías). */
+  tarifa?: Tarifa;
+  /** Descuento por unidad respecto del precio GENERAL. */
+  discount?: number;
 }
 
 /** Datos de una consumición / cortesía entregada. */
@@ -101,6 +117,10 @@ export interface Sale {
   items: SaleItem[];
   total: number;
   method: SaleMethod;
+  /** Tarifa de la venta (no aplica a cortesías). */
+  tarifa?: SaleTarifa;
+  /** Descuento total aplicado respecto del precio GENERAL. */
+  discount?: number;
   courtesy?: Courtesy;
   printed: boolean;
   voided?: { at: string; by: string; reason: string };

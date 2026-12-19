@@ -73,13 +73,13 @@ test('nube completa: 2 cajas, carta compartida, MP QR, pedido desde el celular, 
 
   // venta en efectivo con vuelto
   await A.page.getByTestId('tile-fernet').click();
-  await A.page.getByTestId('tile-coca').click(); // 15.000
+  await A.page.getByTestId('tile-coca').click(); // 20.500
   await A.page.getByTestId('pay-efectivo').click();
-  await A.page.getByTestId('cash-sug-20000').click();
-  await expect(A.page.getByTestId('cash-change')).toHaveText('$5.000');
+  await A.page.getByTestId('cash-given').fill('25000');
+  await expect(A.page.getByTestId('cash-change')).toHaveText('$4.500');
   await A.page.getByTestId('cash-confirm').click();
   await expect(A.page.getByTestId('flash')).toContainText('#A-0001');
-  await expect(A.page.getByTestId('flash-change')).toHaveText('VUELTO $5.000');
+  await expect(A.page.getByTestId('flash-change')).toHaveText('VUELTO $4.500');
   await expect.poll(async () => (await jobs(A.page)).find((j) => j.includes('#A-0001')) ?? '').toContain('Vuelto:');
 
   // cobro con QR de Mercado Pago (monto exacto, se confirma solo)
@@ -102,8 +102,8 @@ test('nube completa: 2 cajas, carta compartida, MP QR, pedido desde el celular, 
   await expect(phone.getByText('Voyant Groove Vol. 4')).toBeVisible();
   await phone.getByTestId('pedir-schneider').click();
   await phone.getByTestId('pedir-schneider').click();
-  await phone.getByTestId('pedir-promo-tardeo-fernet-vodka').click();
-  await phone.getByRole('button', { name: '2 Vodka Pomelo' }).click();
+  await phone.getByTestId('pedir-promo-tardeo-fernet-gin').click();
+  await phone.getByRole('button', { name: '2 Gin Tonic' }).click();
   await phone.getByTestId('pedir-send').click();
   const code = (await phone.getByTestId('pedir-code').innerText()).trim();
   expect(code).toMatch(/^[A-Z]\d{2}$/);
@@ -113,7 +113,7 @@ test('nube completa: 2 cajas, carta compartida, MP QR, pedido desde el celular, 
   await expect(A.page.getByTestId('qr-orders')).toContainText('(1)', { timeout: 15_000 });
   await A.page.getByTestId('qr-orders').click();
   await A.page.getByTestId(`qr-load-${code}`).click();
-  await expect(A.page.getByTestId('cart-total')).toHaveText('$28.000'); // 2x6.500 + 15.000
+  await expect(A.page.getByTestId('cart-total')).toHaveText('$41.000'); // 2x8.500 + 24.000
   await A.page.getByTestId('pay-tarjeta').click();
   await expect(A.page.getByTestId('flash')).toContainText('#A-0003');
   await expect(phone.getByTestId('pedir-taken')).toBeVisible({ timeout: 15_000 });
@@ -158,11 +158,11 @@ test('nube completa: 2 cajas, carta compartida, MP QR, pedido desde el celular, 
   await expect(panel.getByText('Clave incorrecta')).toBeVisible();
   await panel.getByTestId('panel-key').fill(KEY);
   await panel.getByTestId('panel-enter').click();
-  // 15.000 + 12.000 + 28.000 (A) + 5.500 + 8.000 (B) = 68.500
-  await expect(panel.getByTestId('panel')).toContainText('$68.500', { timeout: 20_000 });
+  // 20.500 + 15.000 + 41.000 (A) + 5.500 + 10.000 (B) = 92.000
+  await expect(panel.getByTestId('panel')).toContainText('$92.000', { timeout: 20_000 });
   await expect(panel.getByText('Caja A')).toBeVisible();
   await expect(panel.getByText('Caja B')).toBeVisible();
-  await expect(panel.getByTestId('panel-units')).toContainText('Vodka Skyy + Pomelo');
+  await expect(panel.getByTestId('panel-units')).toContainText('Gin Tonic');
   await panel.setViewportSize({ width: 1280, height: 900 });
   await panel.screenshot({ path: 'test-results/11-panel.png', fullPage: true });
 
@@ -173,7 +173,7 @@ test('nube completa: 2 cajas, carta compartida, MP QR, pedido desde el celular, 
   await A.page.getByTestId('void-confirm').click();
   await A.page.getByTestId('tab-ajustes').click();
   await A.page.getByTestId('cloud-sync').click();
-  await expect(panel.getByTestId('panel')).toContainText('$56.500', { timeout: 25_000 });
+  await expect(panel.getByTestId('panel')).toContainText('$77.000', { timeout: 25_000 });
 
   await A.ctx.close();
   await B.ctx.close();

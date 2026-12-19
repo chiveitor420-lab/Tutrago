@@ -2,8 +2,9 @@ import { ArrowDown, ArrowUp } from 'lucide-react';
 import { useState } from 'react';
 import { Modal, MoneyInput } from '../components/ui';
 import { money } from '../lib/format';
-import { saveProduct } from '../lib/store';
+import { applyVoyantCatalog, saveProduct } from '../lib/store';
 import { uid } from '../lib/db';
+import { formatHours } from '../lib/voyant';
 import { CATEGORIES, type Category, type Product, type Variant } from '../lib/types';
 import { useApp } from '../state';
 
@@ -30,9 +31,10 @@ export function textToVariants(text: string, product: Product, previous: Variant
 }
 
 export function Carta() {
-  const { products, user, reload, toast, publishCatalog } = useApp();
+  const { products, user, settings, reload, toast, publishCatalog } = useApp();
   const [edit, setEdit] = useState<Product | null>(null);
   const isAdmin = user?.role === 'admin';
+  const cloudOn = settings.cloudEnabled && !!settings.apiKey;
 
   const toggle = async (p: Product) => {
     await saveProduct({ ...p, available: !p.available });
@@ -56,15 +58,33 @@ export function Carta() {
       <div className="page-head">
         <h1>Carta y precios</h1>
         {isAdmin && (
-          <button
-            className="btn primary big"
-            data-testid="product-new"
-            onClick={() =>
-              setEdit({ id: '', name: '', detail: '', category: 'tragos', price: 0, available: true, sort: Math.max(0, ...products.map((p) => p.sort)) + 1, variants: [] })
-            }
-          >
-            + Nueva bebida
-          </button>
+          <div className="actions">
+            <button
+              className="btn"
+              data-testid="apply-voyant-catalog"
+              onClick={async () => {
+                if (!confirm('Reemplaza la carta de esta caja y la publica para todas las cajas y /pedir (si la nube está activa). ¿Continuar?')) return;
+                await applyVoyantCatalog();
+                await reload();
+                if (cloudOn) await publishCatalog();
+                toast({
+                  kind: 'ok',
+                  text: cloudOn ? 'Carta Voyant aplicada: 11 productos + 4 promos' : 'Carta Voyant aplicada: 11 productos + 4 promos (sólo en esta caja)',
+                });
+              }}
+            >
+              Aplicar carta Voyant definitiva
+            </button>
+            <button
+              className="btn primary big"
+              data-testid="product-new"
+              onClick={() =>
+                setEdit({ id: '', name: '', detail: '', category: 'tragos', price: 0, available: true, sort: Math.max(0, ...products.map((p) => p.sort)) + 1, variants: [] })
+              }
+            >
+              + Nueva bebida
+            </button>
+          </div>
         )}
       </div>
       {!isAdmin && <div className="banner">Como cajero podés agotar o habilitar productos. Precios y carta los edita un admin.</div>}
@@ -72,6 +92,14 @@ export function Carta() {
         <div key={c.id} className="card">
           <h3 className={`group-title cat-${c.id}`}>{c.label}</h3>
           <table className="table carta">
+            <thead>
+              <tr>
+                <th>Producto</th>
+                <th className="num">General</th>
+                <th className="num">Con vaso</th>
+                <th></th>
+              </tr>
+            </thead>
             <tbody>
               {products
                 .filter((p) => p.category === c.id)
@@ -79,6 +107,7 @@ export function Carta() {
                   <tr key={p.id} className={p.available ? '' : 'out'} data-testid={`row-${p.id}`}>
                     <td>
                       <b>{p.name}</b> {p.detail && <small className="muted">{p.detail}</small>}
+                      {p.hours && <small className="tag">{formatHours(p.hours)}</small>}
                       {p.variants.length > 0 && (
                         <div className="small muted">
                           {p.variants.map((v) => v.label || v.components.map((cc) => `${cc.qty} ${cc.item}`).join(' + ')).join(' | ')}
@@ -86,6 +115,7 @@ export function Carta() {
                       )}
                     </td>
                     <td className="num big">{money(p.price)}</td>
+                    <td className="num">{typeof p.priceVaso === 'number' ? money(p.priceVaso) : <span className="muted">—</span>}</td>
                     <td className="actions-cell">
                       <button className={`btn small ${p.available ? 'ok' : 'bad'}`} onClick={() => toggle(p)} data-testid={`avail-${p.id}`}>
                         {p.available ? 'Disponible' : 'AGOTADO'}
@@ -137,10 +167,23 @@ function ProductEditor({ product, onClose, onSaved }: { product: Product; onClos
   const save = () => {
     if (!p.name.trim()) return;
     if (!(p.price >= 0)) return;
+    const hours = p.hours?.trim() ?? '';
+    if (hours && !/^\d{2}:\d{2}-\d{2}:\d{2}$/.test(hours)) {
+      alert('Horario inválido. Usá formato HH:MM-HH:MM (ej. 18:00-21:00) o dejalo vacío.');
+      return;
+    }
     const vs = parsed.map((v, i) => ({ ...v, label: multi ? labels[i]?.trim() || v.label : '' }));
     // si la única variante es "1 <el mismo producto>", no hace falta guardarla
     const trivial = vs.length === 1 && vs[0].components.length === 1 && vs[0].components[0].qty === 1 && vs[0].components[0].item === p.name.trim();
-    onSaved({ ...p, id: p.id || uid(), name: p.name.trim(), detail: p.detail?.trim(), variants: trivial ? [] : vs });
+    onSaved({
+      ...p,
+      id: p.id || uid(),
+      name: p.name.trim(),
+      detail: p.detail?.trim(),
+      hours: hours || undefined,
+      priceVaso: typeof p.priceVaso === 'number' ? p.priceVaso : undefined,
+      variants: trivial ? [] : vs,
+    });
   };
 
   return (
@@ -154,7 +197,17 @@ function ProductEditor({ product, onClose, onSaved }: { product: Product; onClos
           <span>Detalle (opcional)</span>
           <input value={p.detail ?? ''} onChange={(e) => setP({ ...p, detail: e.target.value })} placeholder="Ej: Lata 473ml" />
         </label>
-        <MoneyInput label="Precio" value={p.price} onChange={(v) => setP({ ...p, price: v ?? 0 })} testId="pe-price" />
+        <MoneyInput label="Precio GENERAL (FREE)" value={p.price} onChange={(v) => setP({ ...p, price: v ?? 0 })} testId="pe-price" />
+        <MoneyInput
+          label="Precio CON VASO / STAFF (vacío = sin beneficio)"
+          value={typeof p.priceVaso === 'number' ? p.priceVaso : null}
+          onChange={(v) => setP({ ...p, priceVaso: v === null ? undefined : v })}
+          testId="pe-price-vaso"
+        />
+        <label className="field">
+          <span>Horario (opcional, ej. 18:00-21:00)</span>
+          <input value={p.hours ?? ''} onChange={(e) => setP({ ...p, hours: e.target.value })} placeholder="18:00-21:00" data-testid="pe-hours" />
+        </label>
         <label className="field">
           <span>Categoría</span>
           <select value={p.category} onChange={(e) => setP({ ...p, category: e.target.value as Category })}>

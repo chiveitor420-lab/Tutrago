@@ -13,7 +13,7 @@ const method = methodLabel;
 
 export function salesCsv(sales: Sale[]): string {
   const rows: unknown[][] = [
-    ['ticket', 'fecha', 'cajero', 'medio_pago', 'producto', 'variante', 'cantidad', 'precio_unit', 'subtotal', 'total_ticket', 'anulada', 'motivo_anulacion', 'cortesia_para', 'precio_carta'],
+    ['ticket', 'fecha', 'cajero', 'medio_pago', 'producto', 'variante', 'cantidad', 'precio_unit', 'subtotal', 'total_ticket', 'anulada', 'motivo_anulacion', 'cortesia_para', 'precio_carta', 'tarifa', 'descuento'],
   ];
   for (const s of sales)
     for (const it of s.items)
@@ -32,6 +32,8 @@ export function salesCsv(sales: Sale[]): string {
         s.voided?.reason ?? '',
         s.courtesy?.name ?? '',
         it.listPrice ?? '',
+        s.method === 'cortesia' ? '' : it.tarifa ?? s.tarifa ?? 'general',
+        s.method === 'cortesia' ? '' : (it.discount ?? 0) * it.qty,
       ]);
   return csv(rows);
 }
@@ -46,6 +48,9 @@ export function summaryCsv(shift: Shift, sum: ShiftSummary, movements: Movement[
     ['ventas', 'Mercado Pago QR', sum.byMethod.mp.count, sum.byMethod.mp.amount],
     ['ventas', 'Posnet/Tarjeta', sum.byMethod.tarjeta.count, sum.byMethod.tarjeta.amount],
     ['ventas', 'TOTAL', sum.salesCount, sum.totalSales],
+    ['ventas', 'tarifa_general', sum.byTarifa.general.units, sum.byTarifa.general.amount],
+    ['ventas', 'tarifa_vaso', sum.byTarifa.vaso_voyant.units, sum.byTarifa.vaso_voyant.amount],
+    ['ventas', 'descuento_vaso', sum.byTarifa.vaso_voyant.sales, sum.byTarifa.vaso_voyant.discount],
     ['ventas', 'Anuladas', sum.voidedCount, sum.voidedAmount],
     ['cortesias', 'Cortesías entregadas (unidades / valor carta, no suman a caja)', sum.courtesy.units, sum.courtesy.listValue],
     ...movements.map((m) => ['movimiento', `${m.type}: ${m.reason}`, '', m.type === 'egreso' ? -m.amount : m.amount]),

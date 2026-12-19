@@ -1,6 +1,6 @@
 import { X } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { removeStock, setStock, stockItems } from '../lib/store';
+import { applyVoyantStock, removeStock, setStock, stockItems } from '../lib/store';
 import { useApp } from '../state';
 
 /**
@@ -8,7 +8,8 @@ import { useApp } from '../state';
  * desde ese momento, con las promos desglosadas. "Recontar" pisa el conteo.
  */
 export function Stock() {
-  const { products, stock, remaining, reload, toast } = useApp();
+  const { products, stock, remaining, user, reload, toast } = useApp();
+  const isAdmin = user?.role === 'admin';
   const items = useMemo(() => {
     const set = new Set([...stockItems(products), ...Object.keys(stock)]);
     return [...set].sort((a, b) => {
@@ -22,6 +23,20 @@ export function Stock() {
     <div className="page">
       <div className="page-head">
         <h1>Stock</h1>
+        {isAdmin && (
+          <button
+            className="btn primary"
+            data-testid="apply-voyant-stock"
+            onClick={async () => {
+              if (!confirm('Hacelo en UNA sola caja (la principal): el panel suma el stock de todas. ¿Cargar el stock inicial oficial de Voyant?')) return;
+              await applyVoyantStock();
+              await reload();
+              toast({ kind: 'ok', text: 'Stock inicial Voyant cargado (Agua 300, Gin Tonic 270, Gin Soda 360…)' });
+            }}
+          >
+            Cargar stock inicial Voyant
+          </button>
+        )}
       </div>
       <div className="banner">
         Cargá cuántas unidades hay (latas, vasos, botellas) y el sistema descuenta cada venta, incluidas las promos. Cuando queda poco, el botón de la

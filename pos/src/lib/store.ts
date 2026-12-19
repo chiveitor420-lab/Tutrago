@@ -1,5 +1,6 @@
 import { getAll, getAllByIndex, kvGet, kvSet, put, reqP, tx, uid, STORES, type StoreName } from './db';
 import { seedProducts, seedUsers } from './seed';
+import { VOYANT_PRODUCTS, VOYANT_STOCK } from './voyant';
 import {
   DEFAULT_SETTINGS,
   type Counted,
@@ -8,9 +9,11 @@ import {
   type SaleMethod,
   type Sale,
   type SaleItem,
+  type SaleTarifa,
   type Settings,
   type Shift,
   type StockEntry,
+  type Tarifa,
   type User,
 } from './types';
 
@@ -108,14 +111,39 @@ export async function closeShift(shiftId: string, counted: Counted, user: User, 
 }
 
 export interface CartLine {
-  key: string; // productId|variantLabel
+  key: string; // productId|variantLabel[|vaso]
   productId: string;
   qty: number;
   variantLabel?: string;
+  tarifa?: Tarifa;
 }
 
-export function cartLineKey(productId: string, variantLabel?: string) {
-  return `${productId}|${variantLabel ?? ''}`;
+export function cartLineKey(productId: string, variantLabel?: string, tarifa?: Tarifa) {
+  return `${productId}|${variantLabel ?? ''}${tarifa === 'vaso_voyant' ? '|vaso' : ''}`;
+}
+
+export function unitPriceFor(p: Product, t?: Tarifa): { unitPrice: number; tarifa: Tarifa; discount: number } {
+  if (t === 'vaso_voyant' && typeof p.priceVaso === 'number') {
+    return {
+      unitPrice: p.priceVaso,
+      tarifa: 'vaso_voyant',
+      discount: Math.max(0, p.price - p.priceVaso),
+    };
+  }
+  return { unitPrice: p.price, tarifa: 'general', discount: 0 };
+}
+
+export function saleTarifa(items: Pick<SaleItem, 'qty' | 'tarifa' | 'discount'>[]): { tarifa: SaleTarifa; discount: number } {
+  let hasGeneral = false;
+  let hasVaso = false;
+  let discount = 0;
+  for (const it of items) {
+    if (it.tarifa === 'vaso_voyant') hasVaso = true;
+    else hasGeneral = true;
+    discount += (it.discount ?? 0) * it.qty;
+  }
+  const tarifa: SaleTarifa = hasGeneral && hasVaso ? 'mixta' : hasVaso ? 'vaso_voyant' : 'general';
+  return { tarifa, discount };
 }
 
 export function resolveCart(cart: CartLine[], products: Product[]): SaleItem[] {
@@ -125,13 +153,16 @@ export function resolveCart(cart: CartLine[], products: Product[]): SaleItem[] {
     if (!p || line.qty <= 0) continue;
     const variant =
       p.variants.find((v) => v.label === (line.variantLabel ?? '')) ?? (p.variants.length === 1 ? p.variants[0] : undefined);
+    const pr = unitPriceFor(p, line.tarifa);
     out.push({
       productId: p.id,
       name: p.name,
-      unitPrice: p.price,
+      unitPrice: pr.unitPrice,
       qty: line.qty,
       variantLabel: line.variantLabel || undefined,
       components: variant?.components?.length ? variant.components : [{ item: p.name, qty: 1 }],
+      tarifa: pr.tarifa,
+      discount: pr.discount,
     });
   }
   return out;
@@ -155,6 +186,7 @@ export async function createSale(
     items = courtesyItems(items);
     extra = { ...extra, cashGiven: undefined, mpPaymentId: undefined };
   } else if (extra.courtesy) throw new Error('Una cortesía no lleva medio de pago');
+  const tarifaMeta = method === 'cortesia' ? {} : saleTarifa(items);
   return tx(['sales', 'kv', 'shifts'], 'readwrite', async (t) => {
     const shift = (await reqP(t.objectStore('shifts').get(shiftId))) as Shift | undefined;
     if (!shift || shift.status !== 'open') throw new Error('No hay caja abierta');
@@ -171,6 +203,7 @@ export async function createSale(
       items,
       total: items.reduce((a, i) => a + i.unitPrice * i.qty, 0),
       method,
+      ...tarifaMeta,
       printed: false,
       ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v !== undefined && v !== '')),
       dirty: 1,
@@ -181,9 +214,13 @@ export async function createSale(
   });
 }
 
-/** Ítems de cortesía: $0, con el precio de carta guardado aparte (para el valor equivalente). */
+/** Ítems de cortesía: $0, con el precio de carta GENERAL guardado aparte (para el valor equivalente). */
 export function courtesyItems(items: SaleItem[]): SaleItem[] {
-  return items.map((i) => ({ ...i, listPrice: i.listPrice ?? i.unitPrice, unitPrice: 0 }));
+  return items.map(({ tarifa: _t, discount: _d, ...i }) => ({
+    ...i,
+    listPrice: i.listPrice ?? i.unitPrice + (_d ?? 0),
+    unitPrice: 0,
+  }));
 }
 
 export async function markPrinted(saleId: string, printed: boolean): Promise<void> {
@@ -388,4 +425,32 @@ export async function loadAutoBackupState(): Promise<{ at: string; salesAt: numb
 }
 export async function saveAutoBackupState(v: { at: string; salesAt: number }): Promise<void> {
   await kvSet('autoBackup', v);
+}
+
+/** Reemplaza la carta local por la carta definitiva Voyant Groove Vol. 4 (marca los anteriores como borrados). */
+export async function applyVoyantCatalog(): Promise<void> {
+  const keepIds = new Set(VOYANT_PRODUCTS.map((p) => p.id));
+  await tx(['products'], 'readwrite', async (t) => {
+    const os = t.objectStore('products');
+    const existing = (await reqP(os.getAll())) as Product[];
+    for (const p of existing) {
+      if (!keepIds.has(p.id)) {
+        os.put({ ...p, deleted: true, available: false });
+      }
+    }
+    for (const p of VOYANT_PRODUCTS) {
+      os.put(structuredClone(p));
+    }
+  });
+}
+
+/** Carga el stock inicial oficial de Voyant Groove Vol. 4 (sobrescribe las claves incluidas con fecha actual). */
+export async function applyVoyantStock(): Promise<void> {
+  const current = await loadStock();
+  const now = new Date().toISOString();
+  const next: Record<string, StockEntry> = { ...current };
+  for (const [item, e] of Object.entries(VOYANT_STOCK)) {
+    next[item] = { count: e.count, alert: e.alert, setAt: now };
+  }
+  await kvSet('stock', next);
 }

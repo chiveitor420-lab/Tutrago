@@ -164,3 +164,26 @@ El brief pedía una entrevista de estilo antes de codear; para llegar al viernes
 - La carta compartida es "gana el último que publica".
 - Impresión probada con impresoras **simuladas** (USB, BLE, serie, bridge y diálogo del navegador);
   **falta la prueba con la Dualtek real** (checklist de arriba).
+
+## Voyant Groove Vol. 4 · configuración definitiva
+
+- **Switch de tarifa (`GENERAL (FREE)` vs `CON VASO / STAFF`)**: visible arriba del catálogo (atajo **F4**). Por defecto arranca en `GENERAL (FREE)` y vuelve automáticamente a `GENERAL` al confirmar o vaciar el pedido.
+- **Pedidos mixtos por línea**: cada línea con beneficio tiene el chip `GRAL` / `VASO` que pasa 1 unidad a la otra tarifa.
+- **Presets de un toque (Admin)**:
+  - **Carta → `Aplicar carta Voyant definitiva`**: reemplaza la carta por los 10 ítems + Vaso Merch (inactivo) + 4 promos (sin `Combo Agua + Speed` ni `2x Vodka`) y la publica en la nube si está activa.
+  - **Stock → `Cargar stock inicial Voyant`**: cargar en **UNA sola caja (la principal)** porque el panel suma el stock de todas.
+  - **Cortesías → `Cargar nómina Voyant (37 códigos · 160)`**: aplica las 37 entradas exactas, tope global `160`, excluye promos 2x, restringe `BAR1`/`BAR2`/`CAJA1`/`PUERTA` a sólo `Coca-Cola`, deja `VIP01`–`VIP12` en `RESERVA` sin Agua Mineral (sin re-pausar VIPs ya habilitados).
+- **Protección de Agua Mineral (300 iniciales)**: bloqueo automático en cortesías si el stock restante baja de `200` botellas (sigue habilitada para venta paga). En `/panel`: semáforo verde (`>= 220`), amarillo (`< 220`), rojo (`< 200`).
+- **Meta de `/panel`**: `$10.200.000` en barra (`$12.634.000` global incluyendo `$2.434.000` netos de 56 entradas online en Tickean). Muestra también desglose `GENERAL` vs `CON VASO / STAFF` (cantidad, monto y descontado) y cortesías usadas sobre `160`.
+- **PINs / Organizadores**: PIN Admin `1234` sólo para **Ignacio Rivarola, Martín Brocco y Andrés "Andy" Ramírez**. Cajeros operan con PIN `0000`.
+
+### Checklist de puesta en marcha en producción
+
+1. Deploy de `tutrago-pos` en Vercel.
+2. Recargar cada caja **2 veces** (actualización del service worker).
+3. Entrar como Admin → **Ajustes** → verificar nube OK.
+4. **Carta** → **Aplicar carta Voyant definitiva**.
+5. **Stock** → **Cargar stock inicial Voyant** (sólo en la caja principal).
+6. **Cortesías** → **Cargar nómina Voyant (37 códigos · 160)**.
+7. Abrir `/panel` y confirmar meta, desglose por tarifa, `0 / 160` cortesías y semáforo de Agua en verde (`300`).
+8. Hacer 1 venta de prueba y anularla.

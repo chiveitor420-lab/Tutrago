@@ -2,6 +2,7 @@ import { CheckCircle2, Gift, Minus, Plus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { money } from '../lib/format';
 import { CATEGORIES } from '../lib/types';
+import { inHours, VASO_BANNER } from '../lib/voyant';
 
 interface MenuItem {
   id: string;
@@ -9,6 +10,8 @@ interface MenuItem {
   detail?: string;
   category: string;
   price: number;
+  priceVaso?: number;
+  hours?: string;
   sort: number;
   variants: string[];
 }
@@ -320,6 +323,11 @@ export function Pedir() {
         )}
       </header>
       {err && <div className="banner warn" data-testid="pedir-error">{err}</div>}
+      {!voucher && menu && menu.products.length > 0 && (
+        <div className="banner vaso-banner" data-testid="pedir-vaso-banner">
+          {VASO_BANNER}
+        </div>
+      )}
       {blocked && (
         <div className="banner warn courtesy-blocked" data-testid="voucher-blocked">
           {blocked}
@@ -329,7 +337,7 @@ export function Pedir() {
       {menu && !menu.products.length && <p className="muted center">La carta todavía no está disponible.</p>}
       {!blocked && CATEGORIES.map((c) => {
         const ps = (menu?.products ?? [])
-          .filter((p) => p.category === c.id && (!voucher || voucher.productIds.includes(p.id)))
+          .filter((p) => p.category === c.id && inHours(p.hours) && (!voucher || voucher.productIds.includes(p.id)))
           .sort((a, b) => a.sort - b.sort);
         if (!ps.length) return null;
         return (

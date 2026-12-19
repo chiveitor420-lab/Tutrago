@@ -6,6 +6,7 @@ import type { SaleItem } from '../lib/types';
 import { api, type QrOrder } from '../lib/cloud';
 import { uid } from '../lib/db';
 import { money, time } from '../lib/format';
+import { ORGANIZERS_NOTE } from '../lib/voyant';
 import { useApp } from '../state';
 
 /** Billetes argentinos para el "paga con". */
@@ -331,7 +332,7 @@ export function CourtesyModal({
   const [err, setErr] = useState<string>();
   const [pinErr, setPinErr] = useState<string>();
   const units = items.reduce((a, i) => a + i.qty, 0);
-  const list = items.reduce((a, i) => a + i.unitPrice * i.qty, 0);
+  const list = items.reduce((a, i) => a + (i.unitPrice + (i.discount ?? 0)) * i.qty, 0);
 
   const submitCode = async () => {
     if (!code.trim() || busy) return;
@@ -391,6 +392,7 @@ export function CourtesyModal({
             {name.trim() ? (
               <>
                 <p>PIN de un administrador para autorizar:</p>
+                <p className="muted small">{ORGANIZERS_NOTE}</p>
                 <PinPad
                   error={pinErr}
                   onSubmit={(pin) => {

@@ -5,6 +5,7 @@ import { download, salesCsv, stamp, summaryCsv } from '../lib/export';
 import { money, signedMoney, time, dateTime } from '../lib/format';
 import { receiptToText, zReceipt } from '../lib/receipt';
 import { diff, summarize } from '../lib/report';
+import { ORGANIZERS_NOTE } from '../lib/voyant';
 import { addMovement, closeShift, loadShiftData, loadShifts, voidSale } from '../lib/store';
 import { methodLabel, ticketLabel, type Counted, type Movement, type Sale, type Shift } from '../lib/types';
 import { useApp } from '../state';
@@ -78,6 +79,12 @@ export function ShiftReport({ shift, sales, movements }: { shift: Shift; sales: 
           value={`${sum.courtesy.units} u.`}
           sub={`valor carta ${money(sum.courtesy.listValue)} · no suman a caja`}
           tone="courtesy"
+        />
+        <Stat
+          label="Con Vaso/Staff"
+          value={money(sum.byTarifa.vaso_voyant.amount)}
+          sub={`${sum.byTarifa.vaso_voyant.units} u. · desc. ${money(sum.byTarifa.vaso_voyant.discount)}`}
+          tone={sum.byTarifa.vaso_voyant.units ? 'warn' : ''}
         />
       </div>
 
@@ -333,6 +340,7 @@ function SalesPanel() {
           ) : (
             <>
               <p>PIN de un administrador para autorizar:</p>
+              <p className="muted small">{ORGANIZERS_NOTE}</p>
               <PinPad
                 error={pinErr}
                 onSubmit={(pin) => {

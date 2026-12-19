@@ -4,6 +4,7 @@ import { HourBars } from '../components/HourBars';
 import { api } from '../lib/cloud';
 import { dateTime, money, time } from '../lib/format';
 import { summarize } from '../lib/report';
+import { BAR_GOAL, COURTESY_TOTAL, GLOBAL_GOAL, TICKEAN_NET, TICKEAN_TICKETS, WATER_ITEM, WATER_RED, WATER_YELLOW } from '../lib/voyant';
 import { methodShort, PAY_METHODS, ticketLabel, type Movement, type Sale, type Shift } from '../lib/types';
 
 interface CourtesyStats {
@@ -129,6 +130,14 @@ export function Panel() {
 
   const { sum, sales, shifts } = view;
   const now = Date.now();
+  const barPct = Math.min(100, (sum.totalSales / BAR_GOAL) * 100);
+  const barLeft = Math.max(0, BAR_GOAL - sum.totalSales);
+  const globalTotal = sum.totalSales + TICKEAN_NET;
+  const waterTracked = data.devices.filter((d: any) => typeof d?.stock?.[WATER_ITEM] === 'number');
+  const waterLeft = waterTracked.length ? waterTracked.reduce((a: number, d: any) => a + d.stock[WATER_ITEM], 0) : null;
+  const waterState = waterLeft === null ? 'idle' : waterLeft < WATER_RED ? 'bad' : waterLeft < WATER_YELLOW ? 'warn' : 'ok';
+  const cUsed = courtesy?.used ?? sum.courtesy.units;
+  const cMax = courtesy?.globalMax ?? COURTESY_TOTAL;
   return (
     <div className="page panel" data-testid="panel">
       <div className="page-head">
@@ -145,6 +154,23 @@ export function Panel() {
           </button>
         </div>
       </div>
+      <div className="card goal-card" data-testid="panel-goal">
+        <div className="goal-row">
+          <b>
+            Meta barra: {money(sum.totalSales)} / {money(BAR_GOAL)} ({barPct.toFixed(1)}%)
+          </b>
+          <span className="muted">
+            {barLeft > 0 ? `faltan ${money(barLeft)}` : '¡Meta alcanzada!'}
+          </span>
+        </div>
+        <div className={`meter ${barPct >= 100 ? 'ok' : ''}`}>
+          <span style={{ width: `${barPct}%` }} />
+        </div>
+        <div className="small muted">
+          Global con Tickean: {money(globalTotal)} / {money(GLOBAL_GOAL)} · {TICKEAN_TICKETS} entradas online ({money(TICKEAN_NET)} netos)
+        </div>
+      </div>
+
       <div className="stats">
         <Stat label="Total vendido" value={money(sum.totalSales)} sub={`${sum.salesCount} ventas · promedio ${money(sum.avgTicket)}`} tone="accent" />
         {PAY_METHODS.map((m) => (
@@ -153,24 +179,68 @@ export function Panel() {
         <Stat label="Efectivo esperado en cajas" value={money(sum.expected.efectivo)} sub={`ingresos ${money(sum.ingresos)} · egresos ${money(sum.egresos)}`} />
         <Stat label="Anuladas" value={String(sum.voidedCount)} sub={money(sum.voidedAmount)} tone={sum.voidedCount ? 'warn' : ''} />
       </div>
-      {courtesy && (courtesy.used > 0 || courtesy.globalMax !== null || sum.courtesy.units > 0) && (
+
+      <div className="card" data-testid="panel-tarifa">
+        <h3>Ventas por tarifa</h3>
+        <div className="tarifa-grid">
+          <Stat
+            label="GENERAL (FREE)"
+            value={money(sum.byTarifa.general.amount)}
+            sub={`${sum.byTarifa.general.units} u. · ${sum.byTarifa.general.sales} ventas`}
+          />
+          <Stat
+            label="CON VASO / STAFF"
+            value={money(sum.byTarifa.vaso_voyant.amount)}
+            sub={`${sum.byTarifa.vaso_voyant.units} u. · ${sum.byTarifa.vaso_voyant.sales} ventas · descontado ${money(sum.byTarifa.vaso_voyant.discount)}`}
+            tone="warn"
+          />
+          <Stat
+            label="Comandas mixtas"
+            value={String(sum.byTarifa.mixtas)}
+            sub="incluyen unidades en ambas tarifas"
+          />
+        </div>
+      </div>
+
+      <div className="two-col">
         <div className="card courtesy-card" data-testid="panel-courtesy">
           <div className="courtesy-row">
             <b>
-              Cortesías: {courtesy.used} / {courtesy.globalMax ?? 'sin tope'}
+              Cortesías usadas: {cUsed} / {cMax}
             </b>
             <span className="muted">
-              valor carta {money(courtesy.listValue)} · entregadas {courtesy.delivered} · no suman a la recaudación
-              {!courtesy.enabled && ' · PAUSADAS'}
+              {courtesy
+                ? `valor carta ${money(courtesy.listValue)} · entregadas ${courtesy.delivered}${!courtesy.enabled ? ' · PAUSADAS' : ''}`
+                : `valor carta ${money(sum.courtesy.listValue)} · no suman a la recaudación`}
             </span>
           </div>
-          {courtesy.globalMax !== null && (
-            <div className="meter">
-              <span style={{ width: `${Math.min(100, (courtesy.used / Math.max(1, courtesy.globalMax)) * 100)}%` }} />
+          <div className={`meter ${cUsed >= cMax ? 'full' : ''}`}>
+            <span style={{ width: `${Math.min(100, (cUsed / Math.max(1, cMax)) * 100)}%` }} />
+          </div>
+        </div>
+
+        <div className={`card water-card ${waterState}`} data-testid="panel-water">
+          <div className="goal-row">
+            <b>
+              {WATER_ITEM}: {waterLeft === null ? 'sin dato' : `${waterLeft} bot.`}
+            </b>
+            <span className={waterState === 'bad' ? 'bad' : waterState === 'warn' ? 'warn' : waterState === 'ok' ? 'ok' : 'muted'}>
+              {waterState === 'idle'
+                ? 'sin control de stock: cargá el stock inicial en la caja'
+                : waterState === 'bad'
+                  ? `ROJO (< ${WATER_RED}) · cortesías de agua BLOQUEADAS`
+                  : waterState === 'warn'
+                    ? `AMARILLO (< ${WATER_YELLOW}) · cerca del bloqueo de cortesías`
+                    : `OK (≥ ${WATER_YELLOW})`}
+            </span>
+          </div>
+          {waterLeft !== null && (
+            <div className={`meter ${waterState}`}>
+              <span style={{ width: `${Math.min(100, (Math.max(0, waterLeft) / 300) * 100)}%` }} />
             </div>
           )}
         </div>
-      )}
+      </div>
       <div className="card">
         <h3>Ventas por hora</h3>
         <HourBars data={sum.byHour} />

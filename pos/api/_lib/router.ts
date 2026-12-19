@@ -60,6 +60,20 @@ async function body<T>(req: Request): Promise<T> {
 
 const MAX_BATCH = 500;
 
+/** Hora Argentina (UTC-3 fija). Mantener en sync con inHours en src/lib/voyant.ts. */
+function inHoursAR(hours?: string, nowMs = Date.now()): boolean {
+  if (!hours) return true;
+  const m = String(hours).trim().match(/^(\d{2}):(\d{2})-(\d{2}):(\d{2})$/);
+  if (!m) return true;
+  const d = new Date(nowMs - 3 * 3600_000);
+  const start = Number(m[1]) * 60 + Number(m[2]);
+  const end = Number(m[3]) * 60 + Number(m[4]);
+  const cur = d.getUTCHours() * 60 + d.getUTCMinutes();
+  if (start === end) return true;
+  if (start < end) return cur >= start && cur < end;
+  return cur >= start || cur < end;
+}
+
 const routes: Record<string, Handler> = {
   'GET health': async () => ({ ok: true, db: !!dbUrl(), mp: !!process.env.MP_ACCESS_TOKEN || process.env.MP_MOCK === '1', time: new Date().toISOString() }),
 
@@ -147,7 +161,7 @@ const routes: Record<string, Handler> = {
       db`select data, updated_at from tt_sales where updated_at > ${from} order by updated_at limit ${LIMIT}`,
       db`select data from tt_movements where updated_at > ${from}`,
       db`select data from tt_shifts where updated_at > ${from}`,
-      db`select id, name, code, last_seen from tt_devices order by code, name`,
+      db`select id, name, code, last_seen, info->'stock' as stock from tt_devices order by code, name`,
       courtesyStats(db),
     ]);
     // si se cortó por el límite, el cliente sigue pidiendo desde la última fila recibida
@@ -261,7 +275,17 @@ const routes: Record<string, Handler> = {
       event: cat.event,
       products: (cat.products ?? [])
         .filter((p: any) => p.available && !p.deleted)
-        .map((p: any) => ({ id: p.id, name: p.name, detail: p.detail, category: p.category, price: p.price, sort: p.sort, variants: (p.variants ?? []).map((v: any) => v.label).filter(Boolean) })),
+        .map((p: any) => ({
+          id: p.id,
+          name: p.name,
+          detail: p.detail,
+          category: p.category,
+          price: p.price,
+          ...(typeof p.priceVaso === 'number' ? { priceVaso: p.priceVaso } : {}),
+          ...(p.hours ? { hours: p.hours } : {}),
+          sort: p.sort,
+          variants: (p.variants ?? []).map((v: any) => v.label).filter(Boolean),
+        })),
     };
   },
 
@@ -279,6 +303,7 @@ const routes: Record<string, Handler> = {
       const p = products.find((x) => x.id === it.productId && x.available && !x.deleted);
       const qty = Math.floor(Number(it.qty));
       if (!p) throw new HttpError(409, 'Un producto ya no está disponible. Actualizá la carta.');
+      if (p.hours && !inHoursAR(p.hours)) throw new HttpError(409, `${p.name} no está disponible en este horario`);
       if (!(qty >= 1 && qty <= 20)) throw new HttpError(400, 'Cantidad inválida');
       if ((p.variants ?? []).length > 1 && !p.variants.some((v: any) => v.label === it.variantLabel)) throw new HttpError(400, `Elegí una opción para ${p.name}`);
       total += p.price * qty; // el precio lo pone el servidor, no el celular

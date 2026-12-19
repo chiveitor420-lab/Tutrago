@@ -150,12 +150,16 @@ export function saleReceipt(sale: Sale, s: Settings, opts: { reprint?: boolean; 
   b.rule('-');
   for (const it of sale.items) {
     const prefix = `${it.qty}x `;
+    const suffix = !free && it.tarifa === 'vaso_voyant' ? ' (VASO)' : '';
     // ítem en doble alto para que la barra lo lea de lejos
-    for (const l of twoCol(prefix + it.name, money(it.unitPrice * it.qty), b.cols, prefix.length))
+    for (const l of twoCol(prefix + it.name + suffix, money(it.unitPrice * it.qty), b.cols, prefix.length))
       b.lines.push({ kind: 'text', text: l, bold: true, h: 2 });
     if (it.variantLabel) b.text(`   > ${it.variantLabel}`);
   }
   b.rule('-');
+  if (!free && sale.discount !== undefined && sale.discount > 0) {
+    b.pair('Beneficio Vaso/Staff:', `-${money(sale.discount)}`);
+  }
   b.pair('TOTAL', money(sale.total), { bold: true, h: 2 });
   b.pair('Pago:', methodLabel(sale.method).toUpperCase(), { bold: true });
   if (free) {
@@ -224,6 +228,9 @@ export function zReceipt(shift: Shift, sum: ShiftSummary, movements: Movement[],
   b.pair(`Posnet/Tarjeta (${sum.byMethod.tarjeta.count})`, money(sum.byMethod.tarjeta.amount));
   b.pair('TOTAL VENTAS', money(sum.totalSales), { bold: true, h: 2 });
   b.pair('Ticket promedio', money(sum.avgTicket));
+  b.pair(`Tarifa GENERAL: ${sum.byTarifa.general.units} u.`, money(sum.byTarifa.general.amount));
+  b.pair(`Con VASO/STAFF: ${sum.byTarifa.vaso_voyant.units} u.`, money(sum.byTarifa.vaso_voyant.amount));
+  b.pair('Descontado vaso:', money(sum.byTarifa.vaso_voyant.discount));
 
   b.rule('-').text('CORTESIAS ($0, NO SUMAN A CAJA)', { bold: true });
   b.pair('Cortesias entregadas:', `${sum.courtesy.units} u.`, { bold: true });

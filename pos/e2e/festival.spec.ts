@@ -68,7 +68,7 @@ test('recorrido completo del festival', async ({ page }) => {
   await page.getByTestId('tile-fernet').click();
   await page.getByTestId('tile-fernet').click();
   await page.getByTestId('tile-schneider').click();
-  await expect(page.getByTestId('cart-total')).toHaveText('$26.500');
+  await expect(page.getByTestId('cart-total')).toHaveText('$36.500');
   await page.screenshot({ path: 'test-results/03-pos-carrito.png' });
   await page.getByTestId('pay-efectivo').click();
   await page.getByTestId('cash-exact').click();
@@ -78,16 +78,16 @@ test('recorrido completo del festival', async ({ page }) => {
   const t1 = (await jobs(page))[1];
   expect(t1).toContain('#0001');
   expect(t1).toContain('EFECTIVO');
-  expect(t1).toContain('$26.500');
+  expect(t1).toContain('$36.500');
   expect(t1).toContain('2x Fernet Branca con');
 
-  await page.getByTestId('tile-promo-tardeo-fernet-vodka').click();
-  await page.getByTestId('variant-1 Fernet + 1 Vodka Pomelo').click();
-  await expect(page.getByTestId('cart-total')).toHaveText('$15.000');
+  await page.getByTestId('tile-promo-tardeo-fernet-gin').click();
+  await page.getByTestId('variant-Fernet + Gin Tonic').click();
+  await expect(page.getByTestId('cart-total')).toHaveText('$24.000');
   await page.getByTestId('pay-mp').click();
   await expect(page.getByTestId('flash')).toContainText('#0002');
 
-  await page.getByTestId('tile-last-call').click();
+  await page.getByTestId('tile-vermut').click();
   await page.getByTestId('tile-coca').click();
   await page.keyboard.press('F3'); // atajo Posnet
   await expect(page.getByTestId('flash')).toContainText('#0003');
@@ -98,14 +98,14 @@ test('recorrido completo del festival', async ({ page }) => {
   await expect(page.getByTestId('flash')).toContainText('#0004');
   await expect.poll(async () => (await jobs(page)).length).toBe(5);
   expect((await jobs(page))[2]).toContain('MERCADO PAGO QR');
-  expect((await jobs(page))[2]).toContain('> 1 Fernet + 1 Vodka Pomelo');
+  expect((await jobs(page))[2]).toContain('> Fernet + Gin Tonic');
   expect((await jobs(page))[3]).toContain('POSNET / TARJETA');
 
   // pedido a medio armar + recarga: no se pierde nada
   await page.getByTestId('tile-agua').click();
   await page.reload();
   await expect(page.getByText('Próx. #0005')).toBeVisible();
-  await expect(page.getByTestId('cart-total')).toHaveText('$4.500');
+  await expect(page.getByTestId('cart-total')).toHaveText('$6.000');
   await expect(page.getByTestId('printer-pill')).toContainText('OK');
   await page.getByTestId('cart-clear').click();
 
@@ -134,9 +134,9 @@ test('recorrido completo del festival', async ({ page }) => {
   // 5. cierre ciego + Ticket Z
   await page.getByTestId('close-shift').click();
   await expect(page.getByText('Sistema:')).toHaveCount(0);
-  await page.getByTestId('count-efectivo').fill('68000'); // esperado 50.000 + 26.500 - 8.000 = 68.500
-  await page.getByTestId('count-mp').fill('15000');
-  await page.getByTestId('count-tarjeta').fill('15000');
+  await page.getByTestId('count-efectivo').fill('78000'); // esperado 50.000 + 36.500 - 8.000 = 78.500
+  await page.getByTestId('count-mp').fill('24000');
+  await page.getByTestId('count-tarjeta').fill('19500');
   const download = page.waitForEvent('download');
   await page.getByTestId('close-next').click();
   await page.getByTestId('close-confirm').click();
@@ -145,14 +145,14 @@ test('recorrido completo del festival', async ({ page }) => {
   // (los jobs capturados se reinician con la recarga; la impresora se reconectó sola)
   await expect.poll(async () => (await jobs(page)).length).toBe(1);
   const z = (await jobs(page))[0];
-  for (const s of ['CIERRE DE CAJA (Z)', 'Efectivo (1)', '$26.500', 'Mercado Pago QR (1)', '$15.000', 'UNIDADES FISICAS', 'Anuladas:', '1 ($12.000)', '- Pago de hielo', '-$500'])
+  for (const s of ['CIERRE DE CAJA (Z)', 'Efectivo (1)', '$36.500', 'Mercado Pago QR (1)', '$24.000', 'UNIDADES FISICAS', 'Anuladas:', '1 ($15.000)', '- Pago de hielo', '-$500'])
     expect(z, s).toContain(s);
   const stock = await page.getByTestId('stock-table').innerText();
-  expect(stock).toMatch(/3\s+Cerveza Schneider/);
+  expect(stock).toMatch(/1\s+Cerveza Schneider/);
   expect(stock).toMatch(/3\s+Fernet Branca con Coca/);
-  expect(stock).toMatch(/1\s+Vodka Skyy \+ Pomelo/);
+  expect(stock).toMatch(/1\s+Gin Tonic/);
+  expect(stock).toMatch(/1\s+Vermut Carpano con Soda/);
   expect(stock).toMatch(/1\s+Coca-Cola/);
-  expect(stock).not.toContain('Gin Tonic');
   await page.screenshot({ path: 'test-results/06-cierre.png', fullPage: true });
   fs.writeFileSync('test-results/ticket-z.txt', z);
 

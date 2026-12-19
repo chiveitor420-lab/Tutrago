@@ -27,6 +27,12 @@ export interface ShiftSummary {
   avgTicket: number;
   /** Cortesías entregadas ($0): no suman a caja, sí a unidades físicas (byItem). amount = valor carta. */
   courtesy: { count: number; units: number; listValue: number; byProduct: ProductCount[]; byPerson: { name: string; units: number; listValue: number }[] };
+  /** Desglose por tarifa (excluye anuladas y cortesías). */
+  byTarifa: {
+    general: { sales: number; units: number; amount: number };
+    vaso_voyant: { sales: number; units: number; amount: number; discount: number };
+    mixtas: number;
+  };
 }
 
 function hourKey(iso: string): { key: string; label: string } {
@@ -45,6 +51,11 @@ export function summarize(shift: Shift, sales: Sale[], movements: Movement[]): S
   const cProd = new Map<string, ProductCount>();
   const cPerson = new Map<string, { name: string; units: number; listValue: number }>();
   const courtesy = { count: 0, units: 0, listValue: 0 };
+  const byTarifa: ShiftSummary['byTarifa'] = {
+    general: { sales: 0, units: 0, amount: 0 },
+    vaso_voyant: { sales: 0, units: 0, amount: 0, discount: 0 },
+    mixtas: 0,
+  };
   const items = new Map<string, number>();
   let salesCount = 0;
   let voidedCount = 0;
@@ -90,12 +101,23 @@ export function summarize(shift: Shift, sales: Sale[], movements: Movement[]): S
     hours.set(hk.key, h);
     byMethod[s.method].count++;
     byMethod[s.method].amount += s.total;
+    if (s.tarifa === 'mixta') byTarifa.mixtas++;
+    else if (s.tarifa === 'vaso_voyant') byTarifa.vaso_voyant.sales++;
+    else byTarifa.general.sales++;
     for (const it of s.items) {
       const key = `${it.name}|${it.variantLabel ?? ''}`;
       const pc = prod.get(key) ?? { name: it.name, variantLabel: it.variantLabel, qty: 0, amount: 0 };
       pc.qty += it.qty;
       pc.amount += it.qty * it.unitPrice;
       prod.set(key, pc);
+      if (it.tarifa === 'vaso_voyant') {
+        byTarifa.vaso_voyant.units += it.qty;
+        byTarifa.vaso_voyant.amount += it.qty * it.unitPrice;
+        byTarifa.vaso_voyant.discount += (it.discount ?? 0) * it.qty;
+      } else {
+        byTarifa.general.units += it.qty;
+        byTarifa.general.amount += it.qty * it.unitPrice;
+      }
       for (const c of it.components) items.set(c.item, (items.get(c.item) ?? 0) + c.qty * it.qty);
     }
   }
@@ -127,6 +149,7 @@ export function summarize(shift: Shift, sales: Sale[], movements: Movement[]): S
       byProduct: [...cProd.values()].sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name)),
       byPerson: [...cPerson.values()].sort((a, b) => b.units - a.units || a.name.localeCompare(b.name)),
     },
+    byTarifa,
     byItem: [...items.entries()].map(([item, qty]) => ({ item, qty })).sort((a, b) => b.qty - a.qty || a.item.localeCompare(b.item)),
   };
 }

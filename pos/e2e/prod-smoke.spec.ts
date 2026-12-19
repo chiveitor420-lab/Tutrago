@@ -52,7 +52,7 @@ test('producción: nube, carta, venta, pedido QR, panel', async ({ browser, requ
   await panel.goto('/panel');
   await panel.getByTestId('panel-key').fill(PANEL);
   await panel.getByTestId('panel-enter').click();
-  await expect(panel.getByTestId('panel')).toContainText('$14.500', { timeout: 30_000 });
+  await expect(panel.getByTestId('panel')).toContainText('$20.000', { timeout: 30_000 });
   await panel.screenshot({ path: 'test-results/prod-panel.png', fullPage: true });
 
   // limpieza: la nube arranca en cero para el evento

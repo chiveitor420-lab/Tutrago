@@ -45,7 +45,9 @@ export async function vready(): Promise<Db> {
         quota int not null default 1, used int not null default 0,
         allowed_categories jsonb not null default '[]', allowed_product_ids jsonb not null default '[]',
         allow_promos boolean not null default false, active boolean not null default true,
+        note text not null default '',
         created_at timestamptz not null default now(), updated_at timestamptz not null default now());
+      alter table tt_vouchers add column if not exists note text not null default '';
       create unique index if not exists tt_vouchers_code on tt_vouchers (upper(code));
       create table if not exists tt_voucher_redemptions (
         id text primary key, voucher_id text, name text not null, code text, source text not null,
@@ -111,6 +113,7 @@ function voucherOut(v: any) {
     allowedCategories: v.allowed_categories ?? [],
     allowedProductIds: v.allowed_product_ids ?? [],
     allowPromos: v.allow_promos,
+    note: v.note ?? '',
     listValue: Number(v.list_value ?? 0),
     createdAt: v.created_at,
   };
@@ -157,9 +160,29 @@ function stockFor(snap: Record<string, number>[], item: string): number {
   return tracked ? best : Infinity;
 }
 
+/** Piso de stock para habilitar cortesías (mantener en sync con src/lib/voyant.ts). */
+const COURTESY_STOCK_FLOOR: Record<string, number> = { 'Agua Mineral': 200 };
+
+function stockTotal(snap: Record<string, number>[], item: string): number {
+  let tracked = false;
+  let sum = 0;
+  for (const s of snap) {
+    if (typeof s[item] !== 'number') continue;
+    tracked = true;
+    sum += s[item];
+  }
+  return tracked ? sum : Infinity;
+}
+
+function courtesyFloorOk(snap: Record<string, number>[], item: string): boolean {
+  const floor = COURTESY_STOCK_FLOOR[item];
+  if (floor === undefined) return true;
+  return stockTotal(snap, item) >= floor;
+}
+
 function productInStock(snap: Record<string, number>[], p: any): boolean {
   const vs = (p.variants ?? []).length ? p.variants : [{ label: '', components: [{ item: p.name, qty: 1 }] }];
-  return vs.some((v: any) => v.components.every((c: any) => stockFor(snap, c.item) >= c.qty));
+  return vs.some((v: any) => v.components.every((c: any) => stockFor(snap, c.item) >= c.qty && courtesyFloorOk(snap, c.item)));
 }
 
 interface ReqItem {
@@ -189,6 +212,9 @@ function resolveItems(products: any[], v: any | null, reqItems: ReqItem[], snap:
     return { productId: p.id, name: p.name, qty, unitPrice: 0, listPrice: p.price, variantLabel };
   });
   for (const [item, n] of need) {
+    if (v && !courtesyFloorOk(snap, item)) {
+      throw new HttpError(409, `${item} no está disponible para cortesías (stock protegido). Elegí otra bebida.`);
+    }
     if (stockFor(snap, item) < n) throw new HttpError(409, `No queda stock de ${item}. Elegí otra bebida.`);
   }
   return { items, units, listValue };
@@ -398,7 +424,7 @@ export const voucherRoutes: Record<string, Handler> = {
   },
 
   'POST vouchers': async (req) => {
-    const b = await body<{ items: { name: string; quota?: number; code?: string; allowedCategories?: string[]; allowedProductIds?: string[]; allowPromos?: boolean }[] }>(req);
+    const b = await body<{ items: { name: string; quota?: number; code?: string; allowedCategories?: string[]; allowedProductIds?: string[]; allowPromos?: boolean; note?: string; active?: boolean }[] }>(req);
     if (!Array.isArray(b?.items) || !b.items.length) throw new HttpError(400, 'No hay personas para cargar');
     if (b.items.length > 300) throw new HttpError(400, 'Máximo 300 por carga');
     const db = await vready();
@@ -409,6 +435,8 @@ export const voucherRoutes: Record<string, Handler> = {
         if (!name) throw new HttpError(400, 'Falta el nombre');
         const quota = Math.floor(Number(it.quota ?? 1));
         if (!(quota >= 0 && quota <= 1000)) throw new HttpError(400, `Cantidad inválida para ${name}`);
+        const note = String(it.note ?? '').trim().slice(0, 80);
+        const active = it.active === undefined ? true : !!it.active;
         const manual = it.code ? validManualCode(normCode(it.code)) : '';
         let row: any;
         for (let attempt = 0; attempt < 20 && !row; attempt++) {
@@ -418,8 +446,8 @@ export const voucherRoutes: Record<string, Handler> = {
             if (manual) throw new HttpError(409, `El código ${manual} ya existe`);
             continue;
           }
-          [row] = await t`insert into tt_vouchers (id, name, code, quota, allowed_categories, allowed_product_ids, allow_promos)
-            values (${crypto.randomUUID()}, ${name}, ${code}, ${quota}, ${t.json(strList(it.allowedCategories))}, ${t.json(strList(it.allowedProductIds))}, ${!!it.allowPromos})
+          [row] = await t`insert into tt_vouchers (id, name, code, quota, allowed_categories, allowed_product_ids, allow_promos, active, note)
+            values (${crypto.randomUUID()}, ${name}, ${code}, ${quota}, ${t.json(strList(it.allowedCategories))}, ${t.json(strList(it.allowedProductIds))}, ${!!it.allowPromos}, ${active}, ${note})
             returning *`;
         }
         if (!row) throw new HttpError(503, 'No se pudo generar un código único');
@@ -430,7 +458,7 @@ export const voucherRoutes: Record<string, Handler> = {
   },
 
   'POST vouchers/update': async (req) => {
-    const b = await body<{ id: string; quotaDelta?: number; quota?: number; active?: boolean; name?: string; code?: string; allowedCategories?: string[]; allowedProductIds?: string[]; allowPromos?: boolean }>(req);
+    const b = await body<{ id: string; quotaDelta?: number; quota?: number; active?: boolean; name?: string; code?: string; allowedCategories?: string[]; allowedProductIds?: string[]; allowPromos?: boolean; note?: string }>(req);
     if (!b?.id) throw new HttpError(400, 'Falta id');
     const db = await vready();
     return db.begin(async (t: Tx) => {
@@ -448,11 +476,13 @@ export const voucherRoutes: Record<string, Handler> = {
         if (dup) throw new HttpError(409, `El código ${code} ya existe`);
       }
       const name = b.name !== undefined ? String(b.name).trim().slice(0, 60) || v.name : v.name;
+      const note = b.note !== undefined ? String(b.note).trim().slice(0, 80) : (v.note ?? '');
       const [row] = await t`update tt_vouchers set quota = ${quota}, code = ${code}, name = ${name},
           active = ${b.active === undefined ? v.active : !!b.active},
           allowed_categories = ${t.json(b.allowedCategories === undefined ? v.allowed_categories : strList(b.allowedCategories))},
           allowed_product_ids = ${t.json(b.allowedProductIds === undefined ? v.allowed_product_ids : strList(b.allowedProductIds))},
           allow_promos = ${b.allowPromos === undefined ? v.allow_promos : !!b.allowPromos},
+          note = ${note},
           updated_at = now()
         where id = ${v.id} returning *`;
       return { ok: true, voucher: voucherOut(row) };

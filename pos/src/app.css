@@ -470,3 +470,46 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .pay-buttons .btn.pay-cortesia:only-child, .pay-buttons .courtesy-btn { grid-column: 1 / -1; }
 .courtesy-head > b { flex-basis: 100%; }
 .courtesy-head .btn { margin-left: auto; }
+
+/* ---------- Tarifa GENERAL (FREE) vs CON VASO / STAFF ---------- */
+.tarifa-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding-top: 10px; flex: none; }
+.tarifa-btn { font: inherit; min-height: 56px; border-radius: 12px; border: 1.5px solid var(--line-2); background: var(--surface); color: var(--muted); padding: 8px 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer; touch-action: manipulation; text-align: center; transition: background .15s, border-color .15s, color .15s; }
+.tarifa-btn b { font-size: .98rem; letter-spacing: .02em; font-weight: 600; }
+.tarifa-btn small { font-size: .74rem; line-height: 1.2; opacity: .85; }
+.tarifa-btn:disabled { opacity: .45; cursor: not-allowed; }
+.tarifa-btn.general.active { background: var(--act); color: var(--act-ink); border-color: var(--act); }
+.tarifa-btn.vaso.active { background: color-mix(in srgb, var(--warn) 22%, var(--surface)); color: var(--warn); border-color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
+.pos.tarifa-vaso .cart { border-left: 2px solid var(--warn); background: color-mix(in srgb, var(--warn) 5%, var(--surface)); }
+@media (max-width: 900px) {
+  .pos.tarifa-vaso .cart { border-left: 0; border-top: 2px solid var(--warn); }
+  .tarifa-btn { min-height: 52px; padding: 6px 8px; }
+  .tarifa-btn b { font-size: .88rem; }
+  .tarifa-btn small { font-size: .68rem; }
+}
+.tag.vaso-tag { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 60%, transparent); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.cl-qty-wrap { grid-area: qty; display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+.line-tarifa { font: 600 .7rem var(--mono); padding: 4px 8px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--muted); cursor: pointer; touch-action: manipulation; white-space: nowrap; }
+.line-tarifa.vaso { color: var(--warn); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
+.vaso-disc { color: var(--warn); font-weight: 500; }
+.flash-disc { font: 500 1.1rem var(--mono); color: var(--warn); }
+.tile-price s { color: var(--muted); font-size: .82rem; font-weight: 400; margin-left: 6px; }
+.tile-nodisc { color: var(--muted); font-size: .72rem; font-weight: 400; }
+.tile.out-hours { opacity: .6; border-style: dashed; }
+.tile-out.hours { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+
+/* ---------- Panel: meta, tarifa, semáforo agua ---------- */
+.goal-card, .water-card { display: flex; flex-direction: column; gap: 8px; }
+.goal-row { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; }
+.goal-row b { font: 600 1.35rem var(--mono); }
+.meter.ok > span { background: var(--ok); }
+.meter.warn > span { background: var(--warn); }
+.meter.bad > span { background: var(--bad); }
+.water-card.ok { border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.water-card.warn { border-color: color-mix(in srgb, var(--warn) 55%, transparent); background: color-mix(in srgb, var(--warn) 6%, var(--surface)); }
+.water-card.bad { border-color: color-mix(in srgb, var(--bad) 60%, transparent); background: color-mix(in srgb, var(--bad) 9%, var(--surface)); }
+.water-card.idle { border-color: var(--line-2); }
+.tag.reserve-tag { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); margin-left: 6px; }
+.banner.vaso-banner { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); margin: 10px 0; text-align: center; }
+.pedir-vaso-note { font-size: .78rem; color: var(--muted); }
+.voyant-rules { margin: 4px 0 8px; padding-left: 18px; color: var(--muted); font-size: .88rem; display: flex; flex-direction: column; gap: 4px; }
+.tarifa-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px; }

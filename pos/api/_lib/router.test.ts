@@ -341,4 +341,26 @@ describe.runIf(() => dbOk)('API cortesías', () => {
     expect(g.vouchers.every((v: any) => v.used === 0)).toBe(true);
     expect(g.vouchers.length).toBeGreaterThan(5);
   });
+
+  it('BAR1 solo permite coca, piso de agua < 200 bloquea cortesías y public/menu incluye hours', async () => {
+    await call('PUT', 'catalog', {
+      products: [
+        { id: 'fernet', name: 'Fernet', category: 'tragos', price: 14000, available: true, sort: 0, variants: [] },
+        { id: 'coca', name: 'Coca-Cola', category: 'sinalcohol', price: 6500, available: true, sort: 1, variants: [] },
+        { id: 'agua', name: 'Agua Mineral', category: 'sinalcohol', price: 6000, available: true, sort: 2, variants: [] },
+        { id: 'promo-tardeo', name: 'Tardeo', category: 'promos', price: 22000, hours: '18:00-21:00', available: true, sort: 3, variants: [] },
+      ],
+    });
+    const menu = (await call('GET', 'public/menu', undefined, null)).body;
+    expect(menu.products.find((p: any) => p.id === 'promo-tardeo').hours).toBe('18:00-21:00');
+    await mk([{ name: 'Bartender 1', quota: 3, code: 'BAR1', allowedCategories: [], allowedProductIds: ['coca'], allowPromos: false }]);
+    expect((await order('BAR1', one('fernet'))).status).toBe(409);
+    expect((await order('BAR1', one('agua'))).status).toBe(409);
+    expect((await order('BAR1', one('coca'))).status).toBe(200);
+    await mk([{ name: 'General', quota: 5, code: 'GEN1' }]);
+    await call('POST', 'sync', { device: { id: 'barra-agua', code: 'A', stock: { 'Agua Mineral': 199 } } });
+    expect((await order('GEN1', one('agua'))).status).toBe(409);
+    await call('POST', 'sync', { device: { id: 'barra-agua', code: 'A', stock: { 'Agua Mineral': 250 } } });
+    expect((await order('GEN1', one('agua'))).status).toBe(200);
+  });
 });

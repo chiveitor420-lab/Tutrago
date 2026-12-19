@@ -37,6 +37,7 @@
   --cat-cervezas: var(--text);
   --cat-sinalcohol: var(--text);
   --cat-promos: var(--text);
+  --cat-extras: var(--text);
   --pay-efectivo: var(--ok);
   --pay-mp: var(--accent);
   --pay-tarjeta: var(--text);

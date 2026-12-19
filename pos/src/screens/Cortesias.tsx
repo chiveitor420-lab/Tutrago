@@ -4,6 +4,7 @@ import { Stat } from '../components/ui';
 import { api } from '../lib/cloud';
 import { money, time } from '../lib/format';
 import { CATEGORIES } from '../lib/types';
+import { COURTESY_TOTAL, ORGANIZERS_NOTE, parseBulk, VOYANT_VOUCHERS } from '../lib/voyant';
 import { useApp } from '../state';
 
 interface Voucher {
@@ -16,6 +17,7 @@ interface Voucher {
   allowedCategories: string[];
   allowedProductIds: string[];
   allowPromos: boolean;
+  note?: string;
   listValue: number;
 }
 interface Data {
@@ -40,20 +42,7 @@ const STATUS: Record<LogRow['status'], string> = { reserved: 'Pedido (en barra)'
 const SOURCE: Record<LogRow['source'], string> = { pedir: 'Celular', 'pos-codigo': 'Barra con código', 'pos-admin': 'Barra con PIN admin' };
 const SINGLE_CATS = CATEGORIES.filter((c) => c.id !== 'promos');
 
-/** Lista rápida: "Nombre, Cantidad[, CÓDIGO]" por renglón (también acepta tab o punto y coma). */
-export function parseBulk(text: string): { name: string; quota: number; code?: string }[] {
-  return text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => {
-      const parts = l.split(/[,;\t]/).map((x) => x.trim());
-      const name = parts[0];
-      const n = parts[1] ? parseInt(parts[1], 10) : 1;
-      return { name, quota: Number.isFinite(n) && n >= 0 ? n : 1, code: parts[2] || undefined };
-    })
-    .filter((x) => x.name);
-}
+export { parseBulk };
 
 /**
  * Consumiciones / cortesías digitales del evento (sólo admin, necesita la nube).
@@ -75,6 +64,7 @@ export function Cortesias() {
   const [prods, setProds] = useState<string[]>([]);
   const [promos, setPromos] = useState(false);
   const [bulk, setBulk] = useState('');
+  const [applyingNomina, setApplyingNomina] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -137,6 +127,88 @@ export function Cortesias() {
     return (parts.length ? parts.join(', ') : 'Toda la carta individual') + (v.allowPromos ? ' + promos' : '');
   };
 
+  const applyVoyantVouchers = async () => {
+    if (applyingNomina) return;
+    setApplyingNomina(true);
+    try {
+      const current = await api<Data>(settings, 'vouchers');
+      const byCode = new Map(current.vouchers.map((v) => [v.code.toUpperCase(), v]));
+      const officialCodes = new Set(VOYANT_VOUCHERS.map((d) => d.code.toUpperCase()));
+      const extras = current.vouchers.filter((v) => !officialCodes.has(v.code.toUpperCase()));
+      const errors: string[] = [];
+
+      if (extras.length) {
+        const list = extras.map((v) => `${v.code} (${v.name}, usado ${v.used}/${v.quota})`).join('\n');
+        if (confirm(`Hay ${extras.length} código(s) fuera de la nómina oficial:\n${list}\n\n¿Borrar los que no se usaron y pausar los que sí?`)) {
+          for (const v of extras) {
+            try {
+              if (v.used === 0) await api(settings, 'vouchers/delete', { method: 'POST', json: { id: v.id } });
+              else await api(settings, 'vouchers/update', { method: 'POST', json: { id: v.id, active: false, note: 'FUERA DE NÓMINA' } });
+            } catch (e: any) {
+              errors.push(`${v.code}: ${e.message}`);
+            }
+          }
+        }
+      }
+
+      const missing = [];
+      for (const def of VOYANT_VOUCHERS) {
+        const ex = byCode.get(def.code.toUpperCase());
+        if (ex) {
+          try {
+            // NO tocamos `active` para no volver a pausar VIPs ya habilitados por el admin
+            await api(settings, 'vouchers/update', {
+              method: 'POST',
+              json: {
+                id: ex.id,
+                name: def.name,
+                quota: def.quota,
+                allowedCategories: def.allowedCategories,
+                allowedProductIds: def.allowedProductIds,
+                allowPromos: false,
+                note: def.note,
+              },
+            });
+          } catch (e: any) {
+            errors.push(`${def.code}: ${e.message}`);
+          }
+        } else {
+          missing.push({
+            name: def.name,
+            quota: def.quota,
+            code: def.code,
+            allowedCategories: def.allowedCategories,
+            allowedProductIds: def.allowedProductIds,
+            allowPromos: false,
+            note: def.note,
+            active: def.active,
+          });
+        }
+      }
+
+      if (missing.length) {
+        await api(settings, 'vouchers', { method: 'POST', json: { items: missing } });
+      }
+      await api(settings, 'vouchers/config', { method: 'PUT', json: { enabled: true, globalMax: COURTESY_TOTAL } });
+      const after = await api<Data>(settings, 'vouchers');
+      setData(after);
+      const matched = after.vouchers.filter((v) => officialCodes.has(v.code.toUpperCase()));
+      const sumQuota = matched.reduce((a, v) => a + v.quota, 0);
+      await load();
+      if (errors.length) {
+        toast({ kind: 'error', sticky: true, text: `Nómina con avisos (${matched.length} cód. / ${sumQuota} u.): ${errors.join(' · ')}` });
+      } else if (matched.length === VOYANT_VOUCHERS.length && sumQuota === COURTESY_TOTAL) {
+        toast({ kind: 'ok', text: `Nómina cargada: ${matched.length} códigos · ${sumQuota} consumiciones (12 VIP en RESERVA)` });
+      } else {
+        toast({ kind: 'error', text: `Verificar nómina: quedaron ${matched.length} códigos y suma ${sumQuota} (esperado 37 / ${COURTESY_TOTAL})` });
+      }
+    } catch (e: any) {
+      toast({ kind: 'error', text: e.message });
+    } finally {
+      setApplyingNomina(false);
+    }
+  };
+
   if (!cloudOn)
     return (
       <div className="page">
@@ -168,6 +240,27 @@ export function Cortesias() {
           Para que la barra vea los pedidos de cortesía activá "Recibir pedidos desde el celular" en Ajustes → Nube.
         </div>
       )}
+
+      <div className="card courtesy-card">
+        <h3>Nómina oficial Voyant · 37 códigos · {COURTESY_TOTAL} consumiciones</h3>
+        <ul className="voyant-rules">
+          <li>Todas las <b>Promos 2x</b> quedan excluidas del canje por código (1 consumición = 1 bebida individual).</li>
+          <li><b>BAR1, BAR2, CAJA1, PUERTA</b> (12 cupos): sólo <b>Coca-Cola Vaso 500cc</b> (sin alcohol ni Agua Mineral).</li>
+          <li><b>VIP01 a VIP12</b> (24 cupos): en <b>RESERVA</b> y sin Agua Mineral (tocar "Activar" si se superan 200 asistentes).</li>
+          <li><b>Agua Mineral 500ml</b>: se bloquea automáticamente en cortesías si el stock baja de <b>200</b> botellas (sólo venta paga).</li>
+          <li>{ORGANIZERS_NOTE}</li>
+        </ul>
+        <div className="actions">
+          <button
+            className="btn primary big"
+            disabled={applyingNomina}
+            onClick={applyVoyantVouchers}
+            data-testid="apply-voyant-vouchers"
+          >
+            {applyingNomina ? 'Cargando nómina…' : 'Cargar nómina Voyant (37 códigos · 160)'}
+          </button>
+        </div>
+      </div>
 
       <div className="card courtesy-card">
         <h3>Límite total de cortesías de la noche</h3>
@@ -295,7 +388,15 @@ export function Cortesias() {
               <tr key={v.id} className={v.active ? '' : 'paused'} data-testid={`voucher-${v.code}`}>
                 <td>
                   <b>{v.name}</b>
-                  <div className="small muted">{allowedText(v)}</div>
+                  {v.note && (
+                    <span className={`tag ${!v.active && v.note.startsWith('RESERVA') ? 'reserve-tag' : ''}`}>
+                      {!v.active && v.note.startsWith('RESERVA') ? 'RESERVA' : v.note}
+                    </span>
+                  )}
+                  <div className="small muted">
+                    {allowedText(v)}
+                    {v.note && !v.active && v.note.startsWith('RESERVA') ? ` · ${v.note}` : ''}
+                  </div>
                 </td>
                 <td className="code">{v.code}</td>
                 <td className="num big" data-testid={`voucher-usage-${v.code}`}>

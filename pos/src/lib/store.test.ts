@@ -1,14 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { resetDbHandle } from './db';
 import {
-  addMovement, closeShift, createSale, ensureSeeded, exportAll, importAll, loadProducts, loadShiftData, loadUsers,
+  addMovement, cartLineKey, closeShift, courtesyItems, createSale, ensureSeeded, exportAll, importAll, loadProducts, loadShiftData, loadUsers,
   nextTicketNo, openShift, resolveCart, stockRemaining, voidSale, wipeAll,
 } from './store';
 import { summarize, diff } from './report';
 
 beforeEach(async () => {
   resetDbHandle();
-  // base nueva por test
   await new Promise<void>((res) => {
     const r = indexedDB.deleteDatabase('tutrago-pos');
     r.onsuccess = r.onerror = r.onblocked = () => res();
@@ -18,15 +17,68 @@ beforeEach(async () => {
 });
 
 describe('seed', () => {
-  it('carga usuarios y la carta del evento', async () => {
+  it('carga usuarios y la carta definitiva Voyant', async () => {
     const users = await loadUsers();
     expect(users.map((u) => u.role).sort()).toEqual(['admin', 'cajero']);
     const products = await loadProducts();
-    expect(products).toHaveLength(13);
-    expect(products.find((p) => p.id === 'fernet')?.price).toBe(10000);
-    expect(products.find((p) => p.id === 'last-call')?.price).toBe(10000);
+    expect(products).toHaveLength(15);
+    expect(products.find((p) => p.id === 'fernet')?.price).toBe(14000);
+    expect(products.find((p) => p.id === 'fernet')?.priceVaso).toBe(11000);
+    expect(products.find((p) => p.id === 'vermut')?.price).toBe(13000);
+    expect(products.find((p) => p.id === 'vermut')?.priceVaso).toBe(10000);
+    expect(products.find((p) => p.id === 'last-call')?.price).toBe(11000);
     await ensureSeeded(); // idempotente
-    expect(await loadProducts()).toHaveLength(13);
+    expect(await loadProducts()).toHaveLength(15);
+  });
+});
+
+describe('tarifas GENERAL vs CON VASO / STAFF', () => {
+  it('resuelve precios por tarifa y mixtas, y valora cortesías a precio GENERAL', async () => {
+    const [cajero] = await loadUsers();
+    const products = await loadProducts();
+    const shift = await openShift(0, cajero, 'Juan');
+
+    const vermutVaso = resolveCart([{ key: cartLineKey('vermut', undefined, 'vaso_voyant'), productId: 'vermut', qty: 1, tarifa: 'vaso_voyant' }], products);
+    expect(vermutVaso[0]).toMatchObject({ unitPrice: 10000, tarifa: 'vaso_voyant', discount: 3000 });
+
+    const vermutGral = resolveCart([{ key: cartLineKey('vermut'), productId: 'vermut', qty: 1 }], products);
+    expect(vermutGral[0]).toMatchObject({ unitPrice: 13000, tarifa: 'general', discount: 0 });
+
+    const merchEnVaso = resolveCart([{ key: cartLineKey('vaso-merch', undefined, 'vaso_voyant'), productId: 'vaso-merch', qty: 1, tarifa: 'vaso_voyant' }], products);
+    expect(merchEnVaso[0]).toMatchObject({ unitPrice: 5000, tarifa: 'general', discount: 0 });
+
+    // comanda mixta: 2 Fernet general (28.000) + 1 Fernet vaso (11.000) = 39.000, desc 3.000
+    const mix = resolveCart([
+      { key: cartLineKey('fernet'), productId: 'fernet', qty: 2, tarifa: 'general' },
+      { key: cartLineKey('fernet', undefined, 'vaso_voyant'), productId: 'fernet', qty: 1, tarifa: 'vaso_voyant' },
+    ], products);
+    const sMix = await createSale(shift.id, mix, 'efectivo', cajero, 'Juan');
+    expect(sMix.total).toBe(39000);
+    expect(sMix.tarifa).toBe('mixta');
+    expect(sMix.discount).toBe(3000);
+
+    const sVaso = await createSale(shift.id, vermutVaso, 'mp', cajero, 'Juan');
+    expect(sVaso.tarifa).toBe('vaso_voyant');
+    expect(sVaso.discount).toBe(3000);
+
+    // cortesía desde ítem con tarifa vaso: siempre valorada a precio GENERAL y sin tarifa
+    const cItems = courtesyItems(vermutVaso);
+    expect(cItems[0].unitPrice).toBe(0);
+    expect(cItems[0].listPrice).toBe(13000);
+    expect(cItems[0].tarifa).toBeUndefined();
+    expect(cItems[0].discount).toBeUndefined();
+    const sFree = await createSale(shift.id, vermutVaso, 'cortesia', cajero, 'Juan', { courtesy: { source: 'pos-admin', name: 'DJ' } });
+    expect(sFree.tarifa).toBeUndefined();
+    expect(sFree.discount).toBeUndefined();
+    expect(sFree.items[0].listPrice).toBe(13000);
+
+    const { sales } = await loadShiftData(shift.id);
+    const sum = summarize(shift, sales, []);
+    expect(sum.byTarifa).toEqual({
+      general: { sales: 0, units: 2, amount: 28000 },
+      vaso_voyant: { sales: 1, units: 2, amount: 21000, discount: 6000 },
+      mixtas: 1,
+    });
   });
 });
 
@@ -39,8 +91,8 @@ describe('turno completo', () => {
 
     const items1 = resolveCart([{ key: 'a', productId: 'fernet', qty: 2 }, { key: 'b', productId: 'schneider', qty: 1 }], products);
     const s1 = await createSale(shift.id, items1, 'efectivo', cajero, 'Juan');
-    expect(s1.total).toBe(26500);
-    const items2 = resolveCart([{ key: 'c', productId: 'promo-tardeo-fernet-vodka', qty: 1, variantLabel: '2 Vodka Pomelo' }], products);
+    expect(s1.total).toBe(36500);
+    const items2 = resolveCart([{ key: 'c', productId: 'promo-tardeo-fernet-gin', qty: 1, variantLabel: 'Fernet + Gin Tonic' }], products);
     const s2 = await createSale(shift.id, items2, 'mp', cajero, 'Juan');
     const s3 = await createSale(shift.id, resolveCart([{ key: 'd', productId: 'last-call', qty: 2 }], products), 'tarjeta', cajero, 'Juan');
     const s4 = await createSale(shift.id, resolveCart([{ key: 'e', productId: 'gin-tonic', qty: 1 }], products), 'efectivo', cajero, 'Juan');
@@ -57,21 +109,19 @@ describe('turno completo', () => {
     const sum = summarize(shift, sales, movements);
     expect(sum.salesCount).toBe(3);
     expect(sum.voidedCount).toBe(1);
-    expect(sum.voidedAmount).toBe(12000);
-    expect(sum.byMethod.efectivo.amount).toBe(26500);
-    expect(sum.byMethod.mp.amount).toBe(15000);
-    expect(sum.byMethod.tarjeta.amount).toBe(20000);
-    expect(sum.expected.efectivo).toBe(50000 + 26500 + 2000 - 8000);
+    expect(sum.voidedAmount).toBe(15000);
+    expect(sum.byMethod.efectivo.amount).toBe(36500);
+    expect(sum.byMethod.mp.amount).toBe(24000);
+    expect(sum.byMethod.tarjeta.amount).toBe(22000);
+    expect(sum.expected.efectivo).toBe(50000 + 36500 + 2000 - 8000);
     const items = Object.fromEntries(sum.byItem.map((i) => [i.item, i.qty]));
-    expect(items).toEqual({ 'Cerveza Schneider': 5, 'Fernet Branca con Coca': 2, 'Vodka Skyy + Pomelo': 2 });
-    expect(items['Gin Tonic']).toBeUndefined(); // anulada
+    expect(items).toEqual({ 'Cerveza Schneider': 5, 'Fernet Branca con Coca': 3, 'Gin Tonic': 1 });
 
-    const closed = await closeShift(shift.id, { efectivo: 70000, mp: 15000, tarjeta: 20000 }, admin, '');
+    const closed = await closeShift(shift.id, { efectivo: 80000, mp: 24000, tarjeta: 22000 }, admin, '');
     expect(diff(closed.counted!, sum.expected)).toEqual({ efectivo: -500, mp: 0, tarjeta: 0 });
     await expect(createSale(shift.id, items1, 'efectivo', cajero, 'Juan')).rejects.toThrow(/caja abierta/);
     await expect(voidSale(s1.id, 'x', 'Juan')).rejects.toThrow(/turno abierto/);
 
-    // el correlativo sigue en el próximo turno
     const sh2 = await openShift(0, cajero, 'Ana');
     const s5 = await createSale(sh2.id, items1, 'efectivo', cajero, 'Ana');
     expect(s5.ticketNo).toBe(5);
@@ -100,15 +150,14 @@ describe('turno completo', () => {
     expect(free.ticketNo).toBe(paid.ticketNo + 1);
     expect(free.total).toBe(0);
     expect(free.cashGiven).toBeUndefined();
-    expect(free.items[0]).toMatchObject({ unitPrice: 0, listPrice: 8000, qty: 2 });
+    expect(free.items[0]).toMatchObject({ unitPrice: 0, listPrice: 10000, qty: 2 });
     const st = { 'Cerveza Heineken': { count: 10, alert: 2, setAt: new Date(0).toISOString() } };
     const { sales } = await loadShiftData(shift.id);
     expect(stockRemaining(st, sales)['Cerveza Heineken']).toBe(6);
     const sum = summarize(shift, sales, []);
-    expect(sum.byMethod.efectivo).toEqual({ count: 1, amount: 16000 });
-    expect(sum.expected.efectivo).toBe(26000);
-    expect(sum.courtesy).toMatchObject({ units: 2, listValue: 16000 });
-    // anulada: vuelve el stock y sale del resumen
+    expect(sum.byMethod.efectivo).toEqual({ count: 1, amount: 20000 });
+    expect(sum.expected.efectivo).toBe(30000);
+    expect(sum.courtesy).toMatchObject({ units: 2, listValue: 20000 });
     await voidSale(free.id, 'error', 'x');
     const after = await loadShiftData(shift.id);
     expect(stockRemaining(st, after.sales)['Cerveza Heineken']).toBe(8);
@@ -124,7 +173,7 @@ describe('turno completo', () => {
     expect(await loadProducts()).toHaveLength(0);
     await importAll(JSON.parse(JSON.stringify(dump)));
     const { sales } = await loadShiftData(shift.id);
-    expect(sales[0].total).toBe(13500);
+    expect(sales[0].total).toBe(18000);
     expect(await nextTicketNo()).toBe(2);
   });
 });
